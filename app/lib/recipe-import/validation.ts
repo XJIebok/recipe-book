@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { NUMERIC_UNITS, QUALITATIVE_UNITS } from "./units";
+import { CUISINES } from "../../data/cuisines";
 
 // PostgreSQL DECIMAL(12,3) хранит не более 9 цифр перед точкой
 // и 3 цифр после. Не округляем внешние данные молча.
@@ -80,7 +81,7 @@ export const recipeImportSchema = z.object({
   formatVersion: z.literal(1),
   title: z.string().trim().min(2).max(200),
   summary: z.string().trim().min(1).max(10_000),
-  cuisine: z.enum(["ITALIAN", "RUSSIAN", "HOME_STYLE"]).nullable().optional(),
+  cuisine: z.enum(CUISINES).nullable().optional(),
   baseServings: z.number().int().positive(),
   cookingTimeMinutes: z.number().int().nonnegative(),
   image: optionalText(2048),

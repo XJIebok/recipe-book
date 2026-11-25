@@ -1,0 +1,51 @@
+// DTO для передачи рецептов между сервером и интерфейсом.
+// Используем существующую модель количества (только тип, без статических данных).
+import type { IngredientQuantity } from "../data/recipes";
+import type { CuisineCode } from "../data/cuisines";
+
+export type RecipeAuthorDTO = {
+  id: string;
+  name: string;
+};
+
+export type RecipeCardDTO = {
+  id: number;
+  slug: string;
+  title: string;
+  summary: string;
+  cuisine: CuisineCode | null;
+  baseServings: number;
+  cookingTimeMinutes: number;
+  image: string | null;
+  imageAlt: string | null;
+  author: RecipeAuthorDTO | null;
+  isFavorite: boolean;
+};
+
+export type RecipeIngredientDTO = {
+  id: number;
+  ingredientId: string;
+  name: string;
+  quantity: IngredientQuantity;
+};
+
+export type StepIngredientUsageDTO = {
+  recipeIngredientId: number;
+  fraction: number | null;
+};
+
+export type RecipeStepDTO = {
+  id: number;
+  position: number;
+  description: string;
+  image: string | null;
+  imageAlt: string | null;
+  durationMinutes: number | null;
+  ingredients: StepIngredientUsageDTO[];
+};
+
+export type RecipeDetailsDTO = RecipeCardDTO & {
+  videoUrl: string | null;
+  ingredients: RecipeIngredientDTO[];
+  steps: RecipeStepDTO[];
+};

@@ -4,7 +4,7 @@
 import Script from "next/script";
 import { useEffect, useRef, useState } from "react";
 
-import type { Recipe } from "../../data/recipes";
+import type { RecipeCardDTO } from "../../types/recipes";
 import {
   getYandexMapsUrl,
   type FoodPlace,
@@ -78,9 +78,9 @@ declare global {
 type FoodMapProps = {
   places: FoodPlace[];
   relations: RecipePlace[];
-  recipes: Recipe[];
+  recipes: RecipeCardDTO[];
   onOpenRecipe: (
-    recipe: Recipe,
+    recipe: RecipeCardDTO,
     trigger: HTMLButtonElement,
   ) => void;
 };
@@ -168,6 +168,9 @@ export default function FoodMap({
     let map: YandexMap | null = null;
     let resizeObserver: ResizeObserver | null = null;
     let resizeFrame: number | null = null;
+    let lastWidth = 0;
+    let lastHeight = 0;
+    let removeResizeListener: (() => void) | undefined;
 
     ymaps.ready(
       () => {
@@ -185,22 +188,42 @@ export default function FoodMap({
           mapRef.current = map;
           placemarkRefs.current.clear();
 
-          // После изменения размеров контейнера сообщаем карте новую ширину.
-          if (typeof ResizeObserver !== "undefined") {
-            resizeObserver = new ResizeObserver(() => {
-              if (resizeFrame !== null) {
-                cancelAnimationFrame(resizeFrame);
-              }
+          // Размеры задаёт внешняя обёртка, а не содержимое карты.
+          // Подгоняем карту только при реальном изменении размеров.
+          const container = containerRef.current;
+          const scheduleResize = () => {
+            if (disposed || resizeFrame !== null) {
+              return;
+            }
 
-              resizeFrame = requestAnimationFrame(() => {
-                if (!disposed) {
-                  map?.container.fitToViewport();
-                }
-                resizeFrame = null;
-              });
+            resizeFrame = requestAnimationFrame(() => {
+              resizeFrame = null;
+              if (disposed) return;
+
+              const width = container.clientWidth;
+              const height = container.clientHeight;
+              if (width === 0 || height === 0) {
+                lastWidth = 0;
+                lastHeight = 0;
+                return;
+              }
+              if (width === lastWidth && height === lastHeight) return;
+
+              lastWidth = width;
+              lastHeight = height;
+              map?.container.fitToViewport();
             });
-            resizeObserver.observe(containerRef.current);
+          };
+
+          if (typeof ResizeObserver !== "undefined") {
+            resizeObserver = new ResizeObserver(scheduleResize);
+            resizeObserver.observe(container);
+          } else {
+            window.addEventListener("resize", scheduleResize);
+            removeResizeListener = () =>
+              window.removeEventListener("resize", scheduleResize);
           }
+          scheduleResize();
 
           places.forEach((place) => {
             const placemark = new ymaps.Placemark(
@@ -245,6 +268,7 @@ export default function FoodMap({
 
       // Отключаем наблюдение за размерами контейнера.
       resizeObserver?.disconnect();
+      removeResizeListener?.();
 
       // Отменяем запланированный пересчёт размеров.
       if (resizeFrame !== null) {
@@ -257,7 +281,7 @@ export default function FoodMap({
 
       map?.destroy();
     };
-    }, [apiKey, scriptReady, places]);
+  }, [apiKey, scriptReady, places]);
 
   useEffect(() => {
     // Ждём, пока Яндекс Карты полностью инициализируются.
@@ -308,7 +332,7 @@ export default function FoodMap({
   );
 
   const relatedRecipes = recipes.filter((recipe) =>
-    relatedRecipeIds.has(recipe.id),
+    relatedRecipeIds.has(recipe.slug),
   );
 
   return (
@@ -358,11 +382,12 @@ export default function FoodMap({
 
       <div className={styles.layout}>
         <div
-          ref={containerRef}
           className={styles.map}
           role="region"
           aria-label="Карта мест рядом с ГУАП"
-        />
+        >
+          <div ref={containerRef} className={styles.mapViewport} />
+        </div>
 
         <div className={styles.sidebar}>
           <h3>Выберите место</h3>

@@ -5,6 +5,10 @@ export function validateName(name: string): string | null {
     return "Введите имя.";
   }
 
+  if (name.trim().length < 2 || name.trim().length > 80) {
+    return "Имя должно содержать от 2 до 80 символов.";
+  }
+
   return null;
 }
 
@@ -49,4 +53,9 @@ export function validatePasswordConfirmation(
   }
 
   return null;
+}
+
+// При входе пароль проверяет сервер, а не правила регистрации.
+export function validateLoginPassword(password: string): string | null {
+  return password ? null : "Введите пароль.";
 }

@@ -13,12 +13,12 @@ import {
     validatePassword,
     validatePasswordConfirmation,
 } from "../../validation/auth";
-import { useDemoAuth } from "../../providers/DemoAuthProvider";
+import { useAuth } from "../../providers/AuthProvider";
 import styles from "../Auth.module.css";
 
 export default function RegisterPage() {
     const router = useRouter();
-    const { register } = useDemoAuth();
+    const { register, pending, status } = useAuth();
 
     const [name, setName] = useState("");
     const [email, setEmail] = useState("");
@@ -30,8 +30,12 @@ export default function RegisterPage() {
     const [passwordError, setPasswordError] = useState("");
     const [confirmationError, setConfirmationError] = useState("");
 
-    function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    const [serverError, setServerError] = useState("");
+
+    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (pending || status === "loading") return;
+        setServerError("");
 
         const newNameError = validateName(name);
         const newEmailError = validateEmail(email);
@@ -53,22 +57,23 @@ export default function RegisterPage() {
             return;
         }
 
-        register(name.trim(), email.trim());
-        router.push("/account");
+        try {
+            await register(name.trim(), email.trim(), password, confirmation);
+            setPassword("");
+            router.push("/gallery");
+        } catch (error) {
+            setServerError(error instanceof Error ? error.message : "Не удалось выполнить запрос.");
+        }
     }
 
     return (
         <main className={styles.formPage}>
         <h1>Регистрация</h1>
 
-        <p className={styles.warning}>
-            Учебный прототип авторизации: данные пользователя существуют
-            только до обновления страницы и не записываются в базу данных.
-        </p>
-
         <form 
             className={styles.form}
             onSubmit={handleSubmit}
+            aria-busy={pending}
             noValidate
         >
             <label htmlFor="name">Имя</label>
@@ -207,8 +212,9 @@ export default function RegisterPage() {
                 <p className={styles.error}>{confirmationError}</p>
             ) : null}
 
-            <button type="submit">
-            Зарегистрироваться
+            {serverError ? <p role="alert" className={styles.error}>{serverError}</p> : null}
+            <button type="submit" disabled={pending || status === "loading"}>
+                {pending ? "Регистрация…" : "Зарегистрироваться"}
             </button>
         </form>
 

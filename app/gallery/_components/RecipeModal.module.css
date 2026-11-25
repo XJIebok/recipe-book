@@ -226,7 +226,7 @@
   text-decoration: underline;
 }
 
-/* Примечание о временном хранении. */
+/* Сообщение о выполнении запроса. */
 .favoriteNote {
   margin-top: 16px !important;
   margin-bottom: 0;
@@ -241,4 +241,15 @@
 .loginLink:focus-visible {
   outline: 3px solid #8b4a2f;
   outline-offset: 3px;
+}
+
+.favoriteButton:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.favoriteError {
+  margin-top: 16px !important;
+  color: #9e3026;
+  font-size: 14px;
 }

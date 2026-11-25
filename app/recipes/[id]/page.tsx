@@ -1,8 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { getRecipe } from "../../data/recipes";
+import { CUISINE_LABELS } from "../../data/cuisines";
+import { getRecipeDetails } from "../../lib/recipes";
 import RecipeDetails from "./_components/RecipeDetails";
+
+// Данные загружаются при серверном рендеринге страницы.
+export const dynamic = "force-dynamic";
 
 type RecipePageProps = {
   params: Promise<{
@@ -15,7 +19,12 @@ export default async function RecipePage({
 }: RecipePageProps) {
   const { id } = await params;
 
-  const recipe = getRecipe(id);
+  // Название сегмента [id] сохранено, но его значение является slug.
+  if (id.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
+    notFound();
+  }
+
+  const recipe = await getRecipeDetails(id);
 
   if (!recipe) {
     notFound();
@@ -34,7 +43,7 @@ export default async function RecipePage({
 
         <dl className="recipe-info">
           <dt>Кухня</dt>
-          <dd>{recipe.cuisine}</dd>
+          <dd>{recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Не указана"}</dd>
 
           <dt>Базовое количество порций</dt>
           <dd>{recipe.baseServings}</dd>
@@ -44,7 +53,7 @@ export default async function RecipePage({
         </dl>
       </section>
 
-      <RecipeDetails recipe={recipe} />
+      <RecipeDetails key={recipe.id} recipe={recipe} />
 
       {recipe.videoUrl ? (
         <section>

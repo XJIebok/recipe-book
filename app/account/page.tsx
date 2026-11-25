@@ -1,11 +1,27 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 
-import { useDemoAuth } from "../providers/DemoAuthProvider";
+import { useAuth } from "../providers/AuthProvider";
+import FavoritesSection from "./_components/FavoritesSection";
 
 export default function AccountPage() {
-  const { user, logout } = useDemoAuth();
+  const { user, status, pending, error, refresh, logout } = useAuth();
+  const [logoutError, setLogoutError] = useState("");
+
+  async function handleLogout() {
+    setLogoutError("");
+    try {
+      await logout();
+    } catch (cause) {
+      setLogoutError(cause instanceof Error ? cause.message : "Не удалось выйти.");
+    }
+  }
+
+  if (status === "loading") {
+    return <main><h1>Личный кабинет</h1><p role="status">Проверяем сессию…</p></main>;
+  }
 
   if (!user) {
     return (
@@ -15,9 +31,15 @@ export default function AccountPage() {
         <h1>Личный кабинет</h1>
 
         <p>
-          Вы не вошли в учебную учётную запись.
+          Вы не вошли в учётную запись.
         </p>
 
+        {error ? (
+          <div>
+            <p role="alert">{error}</p>
+            <button type="button" className="secondary-button" onClick={() => void refresh()}>Повторить проверку</button>
+          </div>
+        ) : null}
         <Link className="main-link" href="/auth/login">
           Перейти ко входу
         </Link>
@@ -42,10 +64,14 @@ export default function AccountPage() {
       <button
         className="secondary-button"
         type="button"
-        onClick={logout}
+        onClick={handleLogout}
+        disabled={pending}
       >
-        Выйти
+        {pending ? "Выход…" : "Выйти"}
       </button>
+      {logoutError ? <p role="alert">{logoutError}</p> : null}
+
+      <FavoritesSection key={user.id} />
     </main>
   );
 }

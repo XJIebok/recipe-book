@@ -15,6 +15,23 @@ enum Cuisine {
   ITALIAN
   RUSSIAN
   HOME_STYLE
+
+  FRENCH
+  CHINESE
+  JAPANESE
+  KOREAN
+  INDIAN
+  GEORGIAN
+  ARMENIAN
+  UZBEK
+  MEXICAN
+  AMERICAN
+  GREEK
+  TURKISH
+  SPANISH
+  GERMAN
+  THAI
+  VIETNAMESE
 }
 
 enum UnitKind {
@@ -31,6 +48,7 @@ model User {
   updatedAt    DateTime @updatedAt @db.Timestamptz(3)
 
   favorites FavoriteRecipe[]
+  recipes   Recipe[]
 }
 
 model Recipe {
@@ -47,6 +65,11 @@ model Recipe {
   createdAt          DateTime @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
 
+  // Автор пользовательского рецепта.
+  // NULL для системных и первоначальных рецептов.
+  authorId String? @db.Uuid
+  author   User?   @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
   ingredients RecipeIngredient[]
   steps       RecipeStep[]
   favorites   FavoriteRecipe[]
@@ -55,13 +78,21 @@ model Recipe {
   @@index([cuisine, cookingTimeMinutes])
   @@index([cookingTimeMinutes])
   @@index([title])
+  @@index([authorId])
 }
 
 model Ingredient {
-  id   String @id @db.VarChar(100)
-  name String @db.VarChar(150)
+  id       String  @id @db.VarChar(100)
+  name     String  @db.VarChar(150)
+  parentId String? @db.VarChar(100)
+
+  // Иерархическая связь ингредиентов.
+  parent   Ingredient?  @relation("IngredientHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children Ingredient[] @relation("IngredientHierarchy")
 
   measurements IngredientMeasurement[]
+
+  @@index([parentId])
 }
 
 model MeasurementUnit {

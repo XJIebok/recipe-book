@@ -1,7 +1,12 @@
 import Link from "next/link";
-import { recipes } from "../data/recipes";
+import { CUISINE_LABELS } from "../data/cuisines";
+import { getRecipeCards } from "../lib/recipes";
 
-export default function RecipesPage() {
+// Читаем актуальный каталог при серверном рендеринге, а не при build.
+export const dynamic = "force-dynamic";
+
+export default async function RecipesPage() {
+  const recipes = await getRecipeCards();
   return (
     <main>
       <h1>Каталог рецептов</h1>
@@ -9,6 +14,8 @@ export default function RecipesPage() {
       <p>
         Выберите рецепт, чтобы посмотреть подробную информацию о нём.
       </p>
+
+      {recipes.length === 0 ? <p>Рецептов пока нет.</p> : null}
 
       <div className="card-grid">
         {recipes.map((recipe) => (
@@ -18,7 +25,7 @@ export default function RecipesPage() {
             <p>{recipe.summary}</p>
 
             <p>
-              <strong>Кухня:</strong> {recipe.cuisine}
+              <strong>Кухня:</strong> {recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Не указана"}
             </p>
 
             <p>
@@ -26,7 +33,7 @@ export default function RecipesPage() {
               {recipe.cookingTimeMinutes} мин.
             </p>
 
-            <Link href={`/recipes/${recipe.id}`}>Открыть рецепт</Link>
+            <Link href={`/recipes/${recipe.slug}`}>Открыть рецепт</Link>
           </article>
         ))}
       </div>

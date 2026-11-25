@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 
-import { useDemoAuth } from "../../providers/DemoAuthProvider";
+import { useAuth } from "../../providers/AuthProvider";
 import styles from "./BurgerMenu.module.css";
 
 // Основные маршруты приложения.
@@ -30,7 +30,8 @@ function isActive(pathname: string, href: string): boolean {
 
 export default function BurgerMenu() {
   const pathname = usePathname();
-  const { user, logout } = useDemoAuth();
+  const { user, status, pending, logout } = useAuth();
+  const [logoutError, setLogoutError] = useState("");
 
   const [isOpen, setIsOpen] = useState(false);
   const [showHeader, setShowHeader] = useState(true);
@@ -161,9 +162,14 @@ export default function BurgerMenu() {
     };
   }, [isOpen, closeMenu]);
 
-  function handleLogout() {
-    logout();
-    closeMenu();
+  async function handleLogout() {
+    setLogoutError("");
+    try {
+      await logout();
+      closeMenu();
+    } catch (cause) {
+      setLogoutError(cause instanceof Error ? cause.message : "Не удалось выйти.");
+    }
   }
 
   return (
@@ -244,7 +250,9 @@ export default function BurgerMenu() {
           </nav>
 
           <div className={styles.accountArea}>
-            {user ? (
+            {status === "loading" ? (
+              <p role="status" className={styles.userInfo}>Проверяем сессию…</p>
+            ) : user ? (
               <>
                 <p className={styles.userInfo}>
                   Вы вошли как
@@ -255,9 +263,11 @@ export default function BurgerMenu() {
                   className={styles.logoutButton}
                   type="button"
                   onClick={handleLogout}
+                  disabled={pending}
                 >
-                  Выйти
+                  {pending ? "Выход…" : "Выйти"}
                 </button>
+                {logoutError ? <p role="alert">{logoutError}</p> : null}
               </>
             ) : (
               <Link

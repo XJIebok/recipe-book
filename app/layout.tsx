@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import "./globals.css";
 import BurgerMenu from "./ui/BurgerMenu/BurgerMenu";
-import DemoAuthProvider from "./providers/DemoAuthProvider";
+import AuthProvider from "./providers/AuthProvider";
 
 export const metadata: Metadata = {
   title: "Электронная книга рецептов",
@@ -21,10 +21,10 @@ export default function RootLayout({
   return (
     <html lang="ru">
       <body>
-        <DemoAuthProvider>
+        <AuthProvider>
           <BurgerMenu />
           {children}
-        </DemoAuthProvider>
+        </AuthProvider>
       </body>
     </html>
   );

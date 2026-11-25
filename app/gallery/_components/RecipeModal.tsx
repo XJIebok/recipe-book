@@ -3,7 +3,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useDemoAuth } from "../../providers/DemoAuthProvider";
+import { useAuth } from "../../providers/AuthProvider";
 import {
   useEffect,
   useId,
@@ -12,15 +12,18 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import type { Recipe } from "../../data/recipes";
+import type { RecipeCardDTO } from "../../types/recipes";
+import { CUISINE_LABELS } from "../../data/cuisines";
 import styles from "./RecipeModal.module.css";
 
 type RecipeModalProps = {
-  recipe: Recipe;
+  recipe: RecipeCardDTO;
   onClose: () => void;
   returnFocusRef: RefObject<HTMLButtonElement | null>;
 
   isFavorite: boolean;
+  favoritePending: boolean;
+  favoriteError: string | null;
   onToggleFavorite: () => void;
 };
 
@@ -29,9 +32,11 @@ export default function RecipeModal({
   onClose,
   returnFocusRef,
   isFavorite,
+  favoritePending,
+  favoriteError,
   onToggleFavorite,
 }: RecipeModalProps) {
-  const { user } = useDemoAuth();
+  const { user, status } = useAuth();
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -149,7 +154,7 @@ export default function RecipeModal({
           {recipe.image ? (
             <Image
               src={recipe.image}
-              alt={recipe.imageAlt}
+              alt={recipe.imageAlt || recipe.title}
               fill
               sizes="(max-width: 480px) calc(100vw - 48px), (max-width: 720px) calc(100vw - 80px), 632px"
               className={styles.image}
@@ -166,7 +171,7 @@ export default function RecipeModal({
 
             <dl className={styles.info}>
                 <dt>Кухня</dt>
-                <dd>{recipe.cuisine}</dd>
+                <dd>{recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Кухня не указана"}</dd>
 
                 <dt>Время приготовления</dt>
                 <dd>{recipe.cookingTimeMinutes} мин.</dd>
@@ -176,11 +181,15 @@ export default function RecipeModal({
             </dl>
    
             <div className={styles.actions}>
-                {user ? (
+                {status === "loading" ? (
+                    <span role="status">Проверяем сессию…</span>
+                ) : user ? (
                     <button
                     className={styles.favoriteButton}
                     type="button"
                     aria-pressed={isFavorite}
+                    disabled={favoritePending}
+                    aria-busy={favoritePending}
                     onClick={onToggleFavorite}
                     >
                     {isFavorite
@@ -198,17 +207,18 @@ export default function RecipeModal({
 
                 <Link
                     className={styles.recipeLink}
-                    href={`/recipes/${recipe.id}`}
+                    href={`/recipes/${recipe.slug}`}
                 >
                     Открыть полный рецепт
                 </Link>
             </div>
 
-            <p className={styles.favoriteNote}>
-                Избранное работает в демонстрационном режиме.
-                Оно не сохраняется в базе данных и сбрасывается
-                при обновлении страницы.
-            </p>
+            {favoriteError ? (
+              <p className={styles.favoriteError} role="alert">{favoriteError}</p>
+            ) : null}
+            {favoritePending ? (
+              <p className={styles.favoriteNote} role="status">Сохраняем изменения…</p>
+            ) : null}
 
         </div>
       </div>

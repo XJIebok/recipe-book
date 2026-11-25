@@ -116,3 +116,29 @@
   font-size: 13px;
   font-weight: 700;
 }
+
+/* Состояния получения рецептов с сервера. */
+.feedback {
+  margin-top: 24px;
+  padding: 16px;
+  border: 1px solid #d8cfc5;
+  border-radius: 12px;
+  background: #faf5ef;
+}
+
+.retryButton {
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid #8b4a2f;
+  border-radius: 8px;
+  background: #fff;
+  color: #8b4a2f;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.retryButton:focus-visible {
+  outline: 3px solid #8b4a2f;
+  outline-offset: 3px;
+}

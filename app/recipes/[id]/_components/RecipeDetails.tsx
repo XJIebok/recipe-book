@@ -1,28 +1,30 @@
-// Реализует интерактивное отображение ингридиентов и этапов приготовлени,
-// а также локальный пересчёт количества ингридиентов без повторного получения рецепта.
+// Реализует интерактивное отображение ингредиентов и этапов приготовлени,
+// а также локальный пересчёт количества ингредиентов без повторного получения рецепта.
 "use client";
 
-import { useState } from "react";
-import { getIngredient } from "../../../data/ingredients";
-import type {
-  IngredientQuantity,
-  Recipe,
-  RecipeIngredient,
-} from "../../../data/recipes";
+import { useEffect, useRef, useState } from "react";
+import type { IngredientQuantity } from "../../../data/recipes";
+import type { RecipeDetailsDTO, RecipeIngredientDTO } from "../../../types/recipes";
+import {
+  createInitialQuantities,
+  getStepQuantity,
+  recalculateRecipe,
+  type RecipeQuantities,
+} from "../../../lib/recipe-calculations";
 import styles from "./RecipeDetails.module.css";
 
 // Описываем данные, которые серверная страница передаёт криентскому компоненту.
 type RecipeDetailsProps = {
-  recipe: Recipe;
+  recipe: RecipeDetailsDTO;
 };
 
 // Определение двух режимов изменения количества:
-// только выбранный ингридиент или пропорциональный пересчёт всего рецепта.
+// только выбранный ингредиент или пропорциональный пересчёт всего рецепта.
 type RecalculationMode = "single" | "all";
 
-// Хранение состояня редактированрия одного ингридиента
+// Хранение состояня редактированрия одного ингредиента
 type EditingState = {
-  ingredientId: string;
+  ingredientId: number;
   mode: RecalculationMode;
   value: string;
   error: string;
@@ -51,14 +53,11 @@ const qualitativeLabels = {
   "for-serving": "для подачи",
 } as const;
 
-// Получение отображаемого названия ингридиента из общего справачника
+// Получение отображаемого названия ингредиента из общего справачника
 function getIngredientName(
-  recipeIngredient: RecipeIngredient,
+  recipeIngredient: RecipeIngredientDTO,
 ): string {
-  return (
-    getIngredient(recipeIngredient.ingredientId)?.name ??
-    recipeIngredient.ingredientId
-  );
+  return recipeIngredient.name;
 }
 
 // Форматирование количества порций:
@@ -102,7 +101,7 @@ function formatAmount(
 }
 
 // Форматирование итоговой строки количества для точных,
-// диапазонных и ненормированных ингридиентов
+// диапазонных и ненормированных ингредиентов
 function formatQuantity(quantity: IngredientQuantity): string {
   if (quantity.type === "qualitative") {
     return qualitativeLabels[quantity.value];
@@ -126,21 +125,8 @@ function formatQuantity(quantity: IngredientQuantity): string {
   )} ${unit}`;
 }
 
-// Создание локальной копии исходных количеств ингридиентов.
-// Используется для интерактивного пересчёта без изменения самого объекта recipe
-function createInitialQuantities(
-  recipe: Recipe,
-): Record<string, IngredientQuantity> {
-  return Object.fromEntries(
-    recipe.ingredients.map((ingredient) => [
-      ingredient.id,
-      ingredient.quantity,
-    ]),
-  );
-}
-
 // Сравнение исходного и текущего количества, чтобы определить,
-// изменялся ли пользователем ингридиент
+// изменялся ли пользователем ингредиент
 function quantityChanged(
   original: IngredientQuantity,
   current: IngredientQuantity,
@@ -180,18 +166,48 @@ function quantityChanged(
 export default function RecipeDetails({
   recipe,
 }: RecipeDetailsProps) {
-  // Хранение текущего кол-ва ингридиентов отдельно от исходных данных рецепта
+  // Хранение текущего кол-ва ингредиентов отдельно от исходных данных рецепта
   const [quantities, setQuantities] = useState<
-    Record<string, IngredientQuantity>
+    RecipeQuantities
   >(() => createInitialQuantities(recipe));
 
   // Хранение текущего расчётного коли-ва порций после пропорциональных изменений
   const [currentServings, setCurrentServings] =
     useState(recipe.baseServings);
 
-  // Хранение id ингридиента, для которого открыто меню действий
+  // Хранение id ингредиента, для которого открыто меню действий
   const [openMenuId, setOpenMenuId] =
-    useState<string | null>(null);
+    useState<number | null>(null);
+
+  const openActionsRef = useRef<HTMLDivElement>(null);
+
+  // Меню действий не модальное: Tab свободно перемещает фокус,
+  // а клик вне меню или уход фокуса в другое окно закрывает его.
+  useEffect(() => {
+    if (openMenuId === null) return;
+
+    const actions = openActionsRef.current;
+    if (!actions) return;
+
+    actions.querySelector<HTMLButtonElement>("[data-first-action]")?.focus();
+
+    function closeOnOutsidePointer(event: PointerEvent) {
+      if (event.target instanceof Node && !actions?.contains(event.target)) {
+        setOpenMenuId((current) => current === openMenuId ? null : current);
+      }
+    }
+
+    function closeOnWindowBlur() {
+      setOpenMenuId((current) => current === openMenuId ? null : current);
+    }
+
+    document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+    window.addEventListener("blur", closeOnWindowBlur);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+      window.removeEventListener("blur", closeOnWindowBlur);
+    };
+  }, [openMenuId]);
 
   // Хранение данных текущего редактируемого количества
   const [editing, setEditing] =
@@ -199,17 +215,17 @@ export default function RecipeDetails({
 
   // Проверка, отличается ли хотя бы одно текущее кол-во от исходного 
   // (для кнопки сброса)
-  const hasChanges = recipe.ingredients.some((ingredient) =>
+  const hasChanges = currentServings !== recipe.baseServings || recipe.ingredients.some((ingredient) =>
     quantityChanged(
       ingredient.quantity,
       quantities[ingredient.id] ?? ingredient.quantity,
     ),
   );
 
-  // Перевод выбранного ингридиента в режим редактирования
+  // Перевод выбранного ингредиента в режим редактирования
   // запоминание выбранного способа пересчёта
   function startEditing(
-    ingredient: RecipeIngredient,
+    ingredient: RecipeIngredientDTO,
     mode: RecalculationMode,
   ) {
     const quantity =
@@ -230,7 +246,7 @@ export default function RecipeDetails({
   }
 
   // Применения введённого количества
-  // В режиме single изменяется только выбранный ингридиент,
+  // В режиме single изменяется только выбранный ингредиент,
   // а в режиме all вычисляется коэффициент и масштабируется весь рецепт
   function applyEditing() {
     if (!editing) {
@@ -278,39 +294,15 @@ export default function RecipeDetails({
       return;
     }
 
-    // Вычилление коэффициента относительно текущего количества,
-    // поэтому повторные пересчёты выполняются последовательно
-    const factor = newAmount / currentQuantity.amount;
+    // Масштабируем текущие количества и порции локально, без HTTP-запросов.
+    const next = recalculateRecipe(quantities, currentServings, ingredient.id, newAmount);
+    if (!next) {
+      setEditing({ ...editing, error: "Невозможно выполнить пересчёт с таким количеством." });
+      return;
+    }
 
-    setQuantities((current) => {
-      const next = { ...current };
-
-      // Масштавирование числовых и диапазонных количеств,
-      // оставляя качественные значения вроде "по вкусу" без изменений
-      for (const recipeIngredient of recipe.ingredients) {
-        const quantity =
-          current[recipeIngredient.id] ??
-          recipeIngredient.quantity;
-
-        if (quantity.type === "exact") {
-          next[recipeIngredient.id] = {
-            ...quantity,
-            amount: quantity.amount * factor,
-          };
-        } else if (quantity.type === "range") {
-          next[recipeIngredient.id] = {
-            ...quantity,
-            min: quantity.min * factor,
-            max: quantity.max * factor,
-          };
-        }
-      }
-
-      return next;
-    });
-
-    // Порции изменяются тем же коэфициентом, что и остальной рецепт
-    setCurrentServings((current) => current * factor);
+    setQuantities(next.quantities);
+    setCurrentServings(next.servings);
     setEditing(null);
   }
 
@@ -322,35 +314,9 @@ export default function RecipeDetails({
     setOpenMenuId(null);
   }
 
-  // Пересчитывание кол-ва ингридиентов внутри внутри отдельного этапа,
-  // пропорционально изменению его общего кол-ва в рецепте
-  function getStepAmount(
-    recipeIngredient: RecipeIngredient,
-    baseAmount: number,
-  ): number {
-    if (recipeIngredient.quantity.type !== "exact") {
-      return baseAmount;
-    }
-
-    // Сравнение текущего кол-ва с исходным и применяем тот же коэффициент к этапу
-    const currentQuantity =
-      quantities[recipeIngredient.id] ??
-      recipeIngredient.quantity;
-
-    if (currentQuantity.type !== "exact") {
-      return baseAmount;
-    }
-
-    const factor =
-      currentQuantity.amount /
-      recipeIngredient.quantity.amount;
-
-    return baseAmount * factor;
-  }
-
   return (
     <>
-      {/* Вывод интреактивного списка ингридиентов и управление пересчётом */}
+      {/* Вывод интреактивного списка ингредиентов и управление пересчётом */}
       <section>
         <div className={styles.sectionHeader}>
           <div>
@@ -375,7 +341,7 @@ export default function RecipeDetails({
         </div>
 
         <ul className={styles.ingredientList}>
-          {/* Построение строки для каждого ингридиента из исходного массива рецепта */}
+          {/* Построение строки для каждого ингредиента из исходного массива рецепта */}
           {recipe.ingredients.map((ingredient) => {
             const quantity =
               quantities[ingredient.id] ??
@@ -462,7 +428,36 @@ export default function RecipeDetails({
                   ) : null}
                 </div>
 
-                <div className={styles.actions}>
+                <div
+                  className={styles.actions}
+                  ref={openMenuId === ingredient.id ? openActionsRef : null}
+                  onBlur={(event) => {
+                    if (
+                      !event.relatedTarget ||
+                      !event.currentTarget.contains(event.relatedTarget as Node)
+                    ) {
+                      setOpenMenuId((current) =>
+                        current === ingredient.id ? null : current,
+                      );
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape" || openMenuId !== ingredient.id) {
+                      return;
+                    }
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.currentTarget.querySelector<HTMLButtonElement>("[data-menu-trigger]")?.focus();
+                    setOpenMenuId(null);
+                  }}
+                  onMouseDown={(event) => {
+                    // В Safari клик по кнопке может снять фокус, не
+                    // передав его другой кнопке. Не закрываем меню до click.
+                    if (openMenuId === ingredient.id && event.button === 0) {
+                      event.preventDefault();
+                    }
+                  }}
+                >
                   {canRecalculate ? (
                     <>
                       {/* Меню позволяет локальное изменение или пересчёт всего рецепта */}
@@ -475,12 +470,15 @@ export default function RecipeDetails({
                         aria-expanded={
                           openMenuId === ingredient.id
                         }
-                        onClick={() => {
-                          setOpenMenuId((current) =>
-                            current === ingredient.id
-                              ? null
-                              : ingredient.id,
-                          );
+                        data-menu-trigger
+                        aria-controls={openMenuId === ingredient.id ? `ingredient-actions-${ingredient.id}` : undefined}
+                        onClick={(event) => {
+                          if (openMenuId === ingredient.id) {
+                            event.currentTarget.focus();
+                            setOpenMenuId(null);
+                          } else {
+                            setOpenMenuId(ingredient.id);
+                          }
                         }}
                       >
                         ⋯
@@ -489,11 +487,13 @@ export default function RecipeDetails({
                       {openMenuId === ingredient.id ? (
                         <div
                           className={styles.actionMenu}
-                          role="menu"
+                          id={`ingredient-actions-${ingredient.id}`}
+                          role="group"
+                          aria-label={`Способ пересчёта: ${getIngredientName(ingredient)}`}
                         >
                           <button
                             type="button"
-                            role="menuitem"
+                            data-first-action
                             onClick={() =>
                               startEditing(
                                 ingredient,
@@ -501,12 +501,11 @@ export default function RecipeDetails({
                               )
                             }
                           >
-                            Изменить только этот ингридиент
+                            Изменить только этот ингредиент
                           </button>
 
                           <button
                             type="button"
-                            role="menuitem"
                             onClick={() =>
                               startEditing(
                                 ingredient,
@@ -534,7 +533,7 @@ export default function RecipeDetails({
       </section>
 
       {/* Вывод этапов приготовления с количествами,
-          синхранизированными с текущим состоянием ингридиентов  */}
+          синхранизированными с текущим состоянием ингредиентов  */}
       <section>
         <h2>Приготовление</h2>
 
@@ -547,7 +546,7 @@ export default function RecipeDetails({
               step.ingredients.length > 0 ? (
                 <ul className={styles.stepIngredients}>
                   {step.ingredients.map((usage) => {
-                    // Нахождение основного ингридиента, на который ссылается текущий этап
+                    // Нахождение основного ингредиента, на который ссылается текущий этап
                     const recipeIngredient =
                       recipe.ingredients.find(
                         (ingredient) =>
@@ -559,25 +558,18 @@ export default function RecipeDetails({
                       return null;
                     }
 
+                    const stepQuantity = getStepQuantity(
+                      quantities[recipeIngredient.id] ?? recipeIngredient.quantity,
+                      usage.fraction,
+                    );
+
                     return (
                       <li key={usage.recipeIngredientId}>
                         {getIngredientName(
                           recipeIngredient,
                         )}
 
-                        {usage.amount !== undefined &&
-                        recipeIngredient.quantity.type !==
-                          "qualitative"
-                          ? ` — ${formatAmount(
-                                getStepAmount(recipeIngredient, usage.amount),
-                                recipeIngredient.quantity.unit,
-                              )} ${
-                              unitLabels[
-                                recipeIngredient.quantity
-                                  .unit
-                              ]
-                            }`
-                          : ""}
+                        {stepQuantity ? ` — ${formatQuantity(stepQuantity)}` : ""}
                       </li>
                     );
                   })}
