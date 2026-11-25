@@ -60,7 +60,7 @@ ROOT_FILES = (
     "vitest.config.ts",
     ".gitignore",
     "README.md",
-    "md_merge_next.py",
+    "md_merge_next_updated.py",
 )
 
 # Расширения исходников, которые можно безопасно прочесть как текст.
