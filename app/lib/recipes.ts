@@ -1,10 +1,15 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+import { getIngredientOptions } from "./recipe-dictionaries";
+import { buildChildrenIndex, collectDescendantIds } from "./ingredient-hierarchy";
+import { escapeLike } from "./recipe-search-params";
+import { RecipeFilterError } from "../validation/recipe-filters";
 import { NUMERIC_UNITS, QUALITATIVE_UNITS } from "./recipe-import/units";
 import type {
   RecipeCardDTO,
   RecipeDetailsDTO,
   RecipeIngredientDTO,
+  RecipeFilters,
 } from "../types/recipes";
 
 // Выбираем только необходимые поля. Email и passwordHash автора не нужны.
@@ -122,6 +127,7 @@ function toCardDTO(row: CardRow, favoriteIds: Set<number>): RecipeCardDTO {
 export async function getRecipeCards(
   userId: string | null = null,
   scope: "all" | "favorites" = "all",
+  filters: RecipeFilters = {},
 ): Promise<RecipeCardDTO[]> {
   // Даже при прямом вызове серверной функции не выдаём чужое избранное.
   if (scope === "favorites" && !userId) {
@@ -131,6 +137,24 @@ export async function getRecipeCards(
   const where: Prisma.RecipeWhereInput = scope === "favorites" && userId
     ? { favorites: { some: { userId } } }
     : {};
+
+  if (filters.q) where.title = { contains: escapeLike(filters.q), mode: "insensitive" };
+  if (filters.cuisine) where.cuisine = filters.cuisine;
+
+  if (filters.ingredientIds?.length) {
+    const dictionary = await getIngredientOptions();
+    const known = new Set(dictionary.map(({ id }) => id));
+    const index = buildChildrenIndex(dictionary);
+    const conditions: Prisma.RecipeWhereInput[] = [];
+    for (const id of new Set(filters.ingredientIds)) {
+      if (!known.has(id)) throw new RecipeFilterError("Выбранный ингредиент отсутствует в справочнике.");
+      conditions.push({
+        ingredients: { some: { measurement: { ingredientId: { in: collectDescendantIds(id, index) } } } },
+      });
+    }
+    // Каждому фильтру соответствует собственное EXISTS/some, а не общий OR.
+    where.AND = conditions;
+  }
 
   const rows = await prisma.recipe.findMany({
     where,

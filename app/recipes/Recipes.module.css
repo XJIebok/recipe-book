@@ -1,0 +1,71 @@
+.catalogLayout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 12px 24px; }
+.filterArea { grid-column: 1 / -1; min-width: 0; margin-top: 18px; }
+.resultsArea { grid-column: 1; min-width: 0; }
+.dialog:not([open]) { display: none; }
+.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.primaryButton { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; border: 1px solid #8b4a2f; border-radius: 8px; background: #8b4a2f; color: #fff; padding: 9px 14px; font: inherit; font-weight: 700; cursor: pointer; }
+.primaryButton:disabled, .primaryButton[aria-disabled="true"], .toolbar button[aria-disabled="true"] { opacity: .65; cursor: not-allowed; }
+.catalogLayout :is(button, input, select):focus-visible { outline: 2px solid #8b4a2f; outline-offset: 3px; }
+.applied { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.applied span { max-width: 100%; overflow-wrap: anywhere; padding: 4px 9px; font-size: .875rem; border: 1px solid #d8cfc5; background: #faf5ef; border-radius: 8px; }
+.resultCount { color: #66584c; font-size: .95rem; margin: 12px 0; }
+.resultsGrid { margin-top: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+.resultsGrid article { min-width: 0; overflow-wrap: anywhere; }
+.resultNotice { padding: 16px; background: #fffaf5; border: 1px solid #d8cfc5; border-radius: 12px; overflow-wrap: anywhere; }
+.resultNotice p { margin-top: 0; }
+.dialog { padding: 0; border: 1px solid #d8cfc5; background: #fffcf8; color: #2f2a25; width: min(440px, calc(100% - 20px)); max-width: 100%; height: min(720px, calc(100dvh - 20px)); max-height: calc(100dvh - 20px); margin: auto; inset: 0; border-radius: 14px; overflow: hidden; }
+.dialog::backdrop { background: rgb(30 24 20 / 55%); }
+.form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; min-width: 0; }
+.dialogHeader, .dialogFooter { padding: 12px 16px; background: #fffcf8; display: flex; align-items: center; gap: 10px; }
+.dialogHeader { justify-content: space-between; border-bottom: 1px solid #d8cfc5; }
+.dialogHeader h2 { font-size: 1.25rem; margin: 0; }
+.closeButton { display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px; border: 1px solid #d8cfc5; border-radius: 8px; background: white; color: #8b4a2f; font: inherit; font-size: 1.5rem; cursor: pointer; }
+.dialogBody { min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.field { display: grid; gap: 6px; min-width: 0; }
+.field label { font-weight: 700; }
+.field :is(input, select) { min-width: 0; width: 100%; min-height: 40px; font: inherit; color: inherit; border: 1px solid #a6988d; border-radius: 8px; padding: 8px 10px; background: white; }
+.dialogBody > * { flex-shrink: 0; }
+.dialogFooter { flex-wrap: wrap; border-top: 1px solid #d8cfc5; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+.dialogFooter button { flex: 1 1 140px; min-height: 42px; }
+@media (hover: hover) and (pointer: fine) { .primaryButton:hover:not(:disabled) { background: #713d29; } .closeButton:hover { background: #f0e3d9; } }
+@media (max-width: 600px) {
+  .dialog { inset: 0; margin: auto; width: calc(100% - 20px); height: min(720px, calc(100dvh - 20px)); max-height: calc(100dvh - 20px); border-radius: 14px; }
+  .dialogHeader, .dialogFooter, .dialogBody { padding-inline: 12px; }
+  .dialogFooter button { flex-basis: 100%; min-height: 44px; }
+  .closeButton { min-height: 44px; min-width: 44px; }
+  .field :is(input, select) { min-height: 44px; }
+}
+/* На очень низком viewport (например, с экранной клавиатурой)
+   не зажимаем содержимое между закреплёнными шапкой и кнопками. */
+@media (max-height: 360px) {
+  .dialog { overflow: auto; overscroll-behavior-y: contain; }
+  .form { display: flex; flex-direction: column; height: auto; min-height: 100%; }
+  .dialogBody { overflow: visible; }
+}
+
+/* ПК: фильтр занимает собственную колонку, не перекрывает каталог. */
+@media (min-width: 900px) {
+  .catalogPage { width: min(1200px, calc(100% - 32px)); }
+  .withFilters { grid-template-columns: minmax(0, 1fr) clamp(290px, 28vw, 340px); }
+  .toolbar { justify-content: flex-end; }
+  .dialog[open] {
+    grid-column: 2;
+    grid-row: 2;
+    position: static;
+    inset: auto;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    max-height: none;
+    margin: 0;
+    border-radius: 12px;
+    overflow: visible;
+    animation: panelIn 160ms ease-out;
+  }
+  .resultsArea { grid-row: 2; }
+  .form { display: flex; flex-direction: column; height: auto; min-height: 0; }
+  .dialogBody { overflow: visible; }
+  .dialogFooter button { flex-basis: 100%; }
+}
+@keyframes panelIn { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .dialog[open] { animation: none; } }

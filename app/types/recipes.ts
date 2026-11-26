@@ -49,3 +49,15 @@ export type RecipeDetailsDTO = RecipeCardDTO & {
   ingredients: RecipeIngredientDTO[];
   steps: RecipeStepDTO[];
 };
+
+export type IngredientOptionDTO = {
+  id: string;
+  name: string;
+  parentId: string | null;
+};
+
+export type RecipeFilters = {
+  q?: string;
+  cuisine?: CuisineCode;
+  ingredientIds?: string[];
+};

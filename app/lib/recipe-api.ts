@@ -1,5 +1,6 @@
 // Клиентские запросы к API рецептов и избранного.
-import type { RecipeCardDTO } from "../types/recipes";
+import { recipeFilterParams } from "./recipe-search-params";
+import type { RecipeCardDTO, RecipeFilters } from "../types/recipes";
 
 export class RecipeApiError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -29,8 +30,12 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
 export async function fetchRecipeCards(
   signal?: AbortSignal,
   scope: "all" | "favorites" = "all",
+  filters: RecipeFilters = {},
 ): Promise<RecipeCardDTO[]> {
-  const path = scope === "favorites" ? "/api/recipes?scope=favorites" : "/api/recipes";
+  const params = recipeFilterParams(filters);
+  if (scope === "favorites") params.set("scope", scope);
+  const query = params.toString();
+  const path = query ? `/api/recipes?${query}` : "/api/recipes";
   const data = await request(path, { signal });
   if (!data || typeof data !== "object" || !("recipes" in data) || !Array.isArray(data.recipes)) {
     throw new Error("Сервер вернул некорректный список рецептов.");

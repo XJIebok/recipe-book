@@ -1,6 +1,6 @@
 # Recipe App: снимок исходного кода
 
-Создан: 2026-11-25 11:03
+Создан: 2026-11-26 01:38
 
 Включены исходники приложения, конфигурация, Prisma, миграции, seed и скрипты.
 Исключены .env-файлы, node_modules, .next, lock-файлы и бинарные данные.
@@ -10,15 +10,20 @@
 - `.gitignore`
 - `README.md`
 - `app/about/page.tsx`
+- `app/account/Account.module.css`
+- `app/account/_components/FavoritesSection.tsx`
 - `app/account/page.tsx`
 - `app/api/auth/login/route.ts`
 - `app/api/auth/logout/route.ts`
 - `app/api/auth/me/route.ts`
 - `app/api/auth/register/route.ts`
 - `app/api/favorites/[recipeId]/route.ts`
+- `app/api/recipes/[slug]/route.ts`
+- `app/api/recipes/route.ts`
 - `app/auth/Auth.module.css`
 - `app/auth/login/page.tsx`
 - `app/auth/register/page.tsx`
+- `app/data/cuisines.ts`
 - `app/data/foodPlaces.ts`
 - `app/data/ingredients.ts`
 - `app/data/recipes.ts`
@@ -34,34 +39,42 @@
 - `app/lib/auth.ts`
 - `app/lib/current-user.ts`
 - `app/lib/prisma.ts`
+- `app/lib/recipe-api.ts`
+- `app/lib/recipe-calculations.ts`
 - `app/lib/recipe-import/normalize.ts`
 - `app/lib/recipe-import/save-recipe.ts`
 - `app/lib/recipe-import/units.ts`
 - `app/lib/recipe-import/validation.ts`
+- `app/lib/recipes.ts`
 - `app/lib/validation.ts`
 - `app/page.tsx`
-- `app/providers/DemoAuthProvider.tsx`
+- `app/providers/AuthProvider.tsx`
 - `app/recipes/[id]/_components/RecipeDetails.module.css`
 - `app/recipes/[id]/_components/RecipeDetails.tsx`
 - `app/recipes/[id]/page.tsx`
 - `app/recipes/page.tsx`
 - `app/start/page.tsx`
+- `app/types/recipes.ts`
 - `app/ui/BurgerMenu/BurgerMenu.module.css`
 - `app/ui/BurgerMenu/BurgerMenu.tsx`
 - `app/ui/FeatureCard.tsx`
 - `app/validation/auth.ts`
 - `eslint.config.mjs`
+- `md_merge_next_updated.py`
 - `next.config.ts`
 - `package.json`
 - `prisma/migrations/20261106203335_init_recipe_book/migration.sql`
 - `prisma/migrations/20261107165432_add_integrity_constraints/migration.sql`
+- `prisma/migrations/20261125113441_extend_recipe_model/migration.sql`
 - `prisma/migrations/migration_lock.toml`
 - `prisma/schema.prisma`
+- `prisma/seed-ingredients.ts`
 - `prisma/seed.ts`
 - `scripts/check-db.sql`
 - `scripts/check-prisma.ts`
 - `scripts/check-recipe-import.ts`
 - `scripts/import-recipe-json.ts`
+- `scripts/seed-ingredients.ts`
 - `tsconfig.json`
 
 ## Файлы в public/ (только пути, без содержимого)
@@ -228,17 +241,225 @@ export default function AboutPage() {
 }
 ```
 
+### ./app/account/Account.module.css
+
+```css
+.favorites {
+  margin-top: 32px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 18px;
+  margin-top: 20px;
+}
+
+.card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.card h3 {
+  margin-top: 0;
+}
+
+.meta {
+  color: #8b4a2f;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.actions button {
+  max-width: 100%;
+}
+
+.actions button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.notice:empty {
+  margin: 0;
+}
+
+.error {
+  color: #9a3428;
+}
+```
+
+### ./app/account/_components/FavoritesSection.tsx
+
+```tsx
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { CUISINE_LABELS } from "../../data/cuisines";
+import {
+  fetchRecipeCards,
+  setRecipeFavorite,
+  RecipeApiError,
+  recipeErrorMessage,
+} from "../../lib/recipe-api";
+import { useAuth } from "../../providers/AuthProvider";
+import type { RecipeCardDTO } from "../../types/recipes";
+import styles from "../Account.module.css";
+
+type FavoritesState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "success"; recipes: RecipeCardDTO[] };
+
+// Монтируется только для вошедшего пользователя, с key={user.id}.
+export default function FavoritesSection() {
+  const { pending: authPending, refresh } = useAuth();
+  const [state, setState] = useState<FavoritesState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const [pendingIds, setPendingIds] = useState<Set<number>>(() => new Set());
+  const [errors, setErrors] = useState<Record<number, string>>({});
+  const [notice, setNotice] = useState("");
+  const active = useRef(false);
+  const inFlight = useRef(new Set<number>());
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    active.current = true;
+    const controller = new AbortController();
+    void fetchRecipeCards(controller.signal, "favorites")
+      .then((recipes) => {
+        if (!controller.signal.aborted) setState({ status: "success", recipes });
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setState({ status: "error", message: recipeErrorMessage(cause) });
+        if (cause instanceof RecipeApiError && cause.status === 401) void refresh();
+      });
+    return () => {
+      active.current = false;
+      controller.abort();
+    };
+  }, [attempt, refresh]);
+
+  function retry() {
+    setState({ status: "loading" });
+    setAttempt((value) => value + 1);
+  }
+
+  async function removeFavorite(recipe: RecipeCardDTO, trigger: HTMLButtonElement) {
+    const id = recipe.id;
+    if (authPending || inFlight.current.has(id)) return;
+    inFlight.current.add(id);
+    setPendingIds((current) => new Set(current).add(id));
+    setErrors((current) => ({ ...current, [id]: "" }));
+    setNotice("");
+    try {
+      const isFavorite = await setRecipeFavorite(id, false);
+      if (!active.current) return;
+      if (isFavorite) throw new Error("Сервер не подтвердил удаление из избранного.");
+      // Не оставляем фокус на кнопке, которая сейчас исчезнет.
+      if (document.activeElement === trigger) headingRef.current?.focus();
+      setState((current) => current.status === "success" ? {
+        ...current,
+        recipes: current.recipes.filter((item) => item.id !== id),
+      } : current);
+      setNotice(`«${recipe.title}» удалён из избранного.`);
+    } catch (cause) {
+      if (!active.current) return;
+      setErrors((current) => ({ ...current, [id]: recipeErrorMessage(cause) }));
+      if (cause instanceof RecipeApiError && cause.status === 401) await refresh();
+    } finally {
+      inFlight.current.delete(id);
+      if (active.current) setPendingIds((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }
+  }
+
+  return (
+    <section className={styles.favorites} aria-labelledby="favorites-heading">
+      <h2 id="favorites-heading" ref={headingRef} tabIndex={-1}>Избранные рецепты</h2>
+      <p>Ваши сохранённые блюда.</p>
+      <p role="status" className={styles.notice}>{notice}</p>
+      {state.status === "loading" ? (
+        <p role="status">Избранное загружается…</p>
+      ) : state.status === "error" ? (
+        <div>
+          <p role="alert">{state.message}</p>
+          <button type="button" className="secondary-button" onClick={retry} disabled={authPending}>
+            Повторить попытку
+          </button>
+        </div>
+      ) : state.recipes.length === 0 ? (
+        <div>
+          <p>В избранном пока нет рецептов.</p>
+          <Link href="/gallery" className="main-link">Перейти в галерею</Link>
+        </div>
+      ) : (
+        <div className={styles.grid}>
+          {state.recipes.map((recipe) => (
+            <article className={`card ${styles.card}`} key={recipe.id}>
+              <h3>{recipe.title}</h3>
+              <p>{recipe.summary}</p>
+              <p className={styles.meta}>
+                {recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Кухня не указана"} · {recipe.cookingTimeMinutes} мин.
+              </p>
+              <div className={styles.actions}>
+                <Link href={`/recipes/${recipe.slug}`}>Открыть рецепт</Link>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  aria-disabled={authPending || pendingIds.has(recipe.id)}
+                  onClick={(event) => { void removeFavorite(recipe, event.currentTarget); }}
+                >
+                  {pendingIds.has(recipe.id) ? "Удаляем…" : "★ Удалить из избранного"}
+                </button>
+              </div>
+              {errors[recipe.id] ? <p role="alert" className={styles.error}>{errors[recipe.id]}</p> : null}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+```
+
 ### ./app/account/page.tsx
 
 ```tsx
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 
-import { useDemoAuth } from "../providers/DemoAuthProvider";
+import { useAuth } from "../providers/AuthProvider";
+import FavoritesSection from "./_components/FavoritesSection";
 
 export default function AccountPage() {
-  const { user, logout } = useDemoAuth();
+  const { user, status, pending, error, refresh, logout } = useAuth();
+  const [logoutError, setLogoutError] = useState("");
+
+  async function handleLogout() {
+    setLogoutError("");
+    try {
+      await logout();
+    } catch (cause) {
+      setLogoutError(cause instanceof Error ? cause.message : "Не удалось выйти.");
+    }
+  }
+
+  if (status === "loading") {
+    return <main><h1>Личный кабинет</h1><p role="status">Проверяем сессию…</p></main>;
+  }
 
   if (!user) {
     return (
@@ -248,9 +469,15 @@ export default function AccountPage() {
         <h1>Личный кабинет</h1>
 
         <p>
-          Вы не вошли в учебную учётную запись.
+          Вы не вошли в учётную запись.
         </p>
 
+        {error ? (
+          <div>
+            <p role="alert">{error}</p>
+            <button type="button" className="secondary-button" onClick={() => void refresh()}>Повторить проверку</button>
+          </div>
+        ) : null}
         <Link className="main-link" href="/auth/login">
           Перейти ко входу
         </Link>
@@ -275,10 +502,14 @@ export default function AccountPage() {
       <button
         className="secondary-button"
         type="button"
-        onClick={logout}
+        onClick={handleLogout}
+        disabled={pending}
       >
-        Выйти
+        {pending ? "Выход…" : "Выйти"}
       </button>
+      {logoutError ? <p role="alert">{logoutError}</p> : null}
+
+      <FavoritesSection key={user.id} />
     </main>
   );
 }
@@ -412,11 +643,11 @@ export async function GET() {
   try {
     const user = await getCurrentUser();
 
-    return NextResponse.json({ user });
+    return NextResponse.json({ user }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return NextResponse.json(
       { errors: ["Внутренняя ошибка сервера."] },
-      { status: 500 },
+      { status: 500, headers: { "Cache-Control": "private, no-store" } },
     );
   }
 }
@@ -656,6 +887,89 @@ export async function DELETE(
 }
 ```
 
+### ./app/api/recipes/[slug]/route.ts
+
+```typescript
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/app/lib/current-user";
+import { getRecipeDetails } from "@/app/lib/recipes";
+
+export const runtime = "nodejs";
+const headers = { "Cache-Control": "private, no-store" };
+
+type RouteContext = {
+  params: Promise<{ slug: string }>;
+};
+
+export async function GET(_request: Request, { params }: RouteContext) {
+  try {
+    const { slug } = await params;
+    if (slug.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+      return NextResponse.json(
+        { errors: ["Некорректный идентификатор рецепта."] },
+        { status: 400, headers },
+      );
+    }
+
+    const user = await getCurrentUser();
+    const recipe = await getRecipeDetails(slug, user?.id ?? null);
+    if (!recipe) {
+      return NextResponse.json(
+        { errors: ["Рецепт не найден."] },
+        { status: 404, headers },
+      );
+    }
+
+    return NextResponse.json({ recipe }, { headers });
+  } catch {
+    return NextResponse.json(
+      { errors: ["Внутренняя ошибка сервера."] },
+      { status: 500, headers },
+    );
+  }
+}
+```
+
+### ./app/api/recipes/route.ts
+
+```typescript
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/app/lib/current-user";
+import { getRecipeCards } from "@/app/lib/recipes";
+
+export const runtime = "nodejs";
+
+// Ответ зависит от сессии и актуального состояния БД.
+const headers = { "Cache-Control": "private, no-store" };
+
+export async function GET(request: Request) {
+  try {
+    const scope = new URL(request.url).searchParams.get("scope") ?? "all";
+    if (scope !== "all" && scope !== "favorites") {
+      return NextResponse.json(
+        { errors: ["Некорректный параметр scope."] },
+        { status: 400, headers },
+      );
+    }
+
+    const user = await getCurrentUser();
+    if (scope === "favorites" && !user) {
+      return NextResponse.json(
+        { errors: ["Необходима авторизация."] },
+        { status: 401, headers },
+      );
+    }
+    const recipes = await getRecipeCards(user?.id ?? null, scope);
+    return NextResponse.json({ recipes }, { headers });
+  } catch {
+    return NextResponse.json(
+      { errors: ["Внутренняя ошибка сервера."] },
+      { status: 500, headers },
+    );
+  }
+}
+```
+
 ### ./app/auth/Auth.module.css
 
 ```css
@@ -742,6 +1056,11 @@ export async function DELETE(
   color: #8b4a2f;
   font-weight: 700;
 }
+
+.form button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
 ```
 
 ### ./app/auth/login/page.tsx
@@ -756,16 +1075,15 @@ import {
     type FormEvent,
 } from "react";
 import {
-    PASSWORD_MIN_LENGTH,
     validateEmail,
-    validatePassword,
+    validateLoginPassword,
 } from "../../validation/auth";
-import { useDemoAuth } from "../../providers/DemoAuthProvider";
+import { useAuth } from "../../providers/AuthProvider";
 import styles from "../Auth.module.css";
 
 export default function LoginPage() {
     const router = useRouter();
-    const { login } = useDemoAuth();
+    const { login, pending, status } = useAuth();
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
@@ -773,11 +1091,15 @@ export default function LoginPage() {
     const [emailError, setEmailError] = useState("");
     const [passwordError, setPasswordError] = useState("");
 
-    function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    const [serverError, setServerError] = useState("");
+
+    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (pending || status === "loading") return;
+        setServerError("");
 
         const newEmailError = validateEmail(email);
-        const newPasswordError = validatePassword(password);
+        const newPasswordError = validateLoginPassword(password);
 
         setEmailError(newEmailError ?? "");
         setPasswordError(newPasswordError ?? "");
@@ -786,23 +1108,23 @@ export default function LoginPage() {
             return;
         }
 
-        login(email.trim());
-        router.push("/account");
+        try {
+            await login(email.trim(), password);
+            setPassword("");
+            router.push("/gallery");
+        } catch (error) {
+            setServerError(error instanceof Error ? error.message : "Не удалось выполнить запрос.");
+        }
     }
 
     return (
         <main className={styles.formPage}>
         <h1>Вход</h1>
 
-        <p className={styles.warning}>
-            Учебный прототип авторизации: пароль не проверяется
-            сервером, а состояние пользователя сохраняется только до
-            обновления страницы.
-        </p>
-
         <form 
             className={styles.form}
             onSubmit={handleSubmit}
+            aria-busy={pending}
             noValidate
         >
             <label htmlFor="email">Email</label>
@@ -843,14 +1165,13 @@ export default function LoginPage() {
                     setPassword(newPassword);
 
                     if (passwordError) {
-                    setPasswordError(validatePassword(newPassword) ?? "");
+                    setPasswordError(validateLoginPassword(newPassword) ?? "");
                     }
                 }}
                 onBlur={() => {
-                    setPasswordError(validatePassword(password) ?? "");
+                    setPasswordError(validateLoginPassword(password) ?? "");
                 }}
                 autoComplete="current-password"
-                minLength={PASSWORD_MIN_LENGTH}
                 required
             />
 
@@ -858,11 +1179,14 @@ export default function LoginPage() {
                 <p className={styles.error}>{passwordError}</p>
             ) : null}
 
-            <button type="submit">Войти</button>
+            {serverError ? <p role="alert" className={styles.error}>{serverError}</p> : null}
+            <button type="submit" disabled={pending || status === "loading"}>
+                {pending ? "Выполняется вход…" : "Войти"}
+            </button>
         </form>
 
         <p>
-            Нет учебной записи?{" "}
+            Нет учётной записи?{" "}
             <Link
                 className={styles.authLink}
                 href="/auth/register"
@@ -893,12 +1217,12 @@ import {
     validatePassword,
     validatePasswordConfirmation,
 } from "../../validation/auth";
-import { useDemoAuth } from "../../providers/DemoAuthProvider";
+import { useAuth } from "../../providers/AuthProvider";
 import styles from "../Auth.module.css";
 
 export default function RegisterPage() {
     const router = useRouter();
-    const { register } = useDemoAuth();
+    const { register, pending, status } = useAuth();
 
     const [name, setName] = useState("");
     const [email, setEmail] = useState("");
@@ -910,8 +1234,12 @@ export default function RegisterPage() {
     const [passwordError, setPasswordError] = useState("");
     const [confirmationError, setConfirmationError] = useState("");
 
-    function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    const [serverError, setServerError] = useState("");
+
+    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (pending || status === "loading") return;
+        setServerError("");
 
         const newNameError = validateName(name);
         const newEmailError = validateEmail(email);
@@ -933,22 +1261,23 @@ export default function RegisterPage() {
             return;
         }
 
-        register(name.trim(), email.trim());
-        router.push("/account");
+        try {
+            await register(name.trim(), email.trim(), password, confirmation);
+            setPassword("");
+            router.push("/gallery");
+        } catch (error) {
+            setServerError(error instanceof Error ? error.message : "Не удалось выполнить запрос.");
+        }
     }
 
     return (
         <main className={styles.formPage}>
         <h1>Регистрация</h1>
 
-        <p className={styles.warning}>
-            Учебный прототип авторизации: данные пользователя существуют
-            только до обновления страницы и не записываются в базу данных.
-        </p>
-
         <form 
             className={styles.form}
             onSubmit={handleSubmit}
+            aria-busy={pending}
             noValidate
         >
             <label htmlFor="name">Имя</label>
@@ -1087,8 +1416,9 @@ export default function RegisterPage() {
                 <p className={styles.error}>{confirmationError}</p>
             ) : null}
 
-            <button type="submit">
-            Зарегистрироваться
+            {serverError ? <p role="alert" className={styles.error}>{serverError}</p> : null}
+            <button type="submit" disabled={pending || status === "loading"}>
+                {pending ? "Регистрация…" : "Зарегистрироваться"}
             </button>
         </form>
 
@@ -1104,6 +1434,60 @@ export default function RegisterPage() {
         </main>
     );
 }
+```
+
+### ./app/data/cuisines.ts
+
+```typescript
+// Фиксированный перечень категорий кухни.
+// Идентификаторы соответствуют enum Cuisine в Prisma.
+
+export const CUISINES = [
+  "ITALIAN",
+  "RUSSIAN",
+  "HOME_STYLE",
+  "FRENCH",
+  "CHINESE",
+  "JAPANESE",
+  "KOREAN",
+  "INDIAN",
+  "GEORGIAN",
+  "ARMENIAN",
+  "UZBEK",
+  "MEXICAN",
+  "AMERICAN",
+  "GREEK",
+  "TURKISH",
+  "SPANISH",
+  "GERMAN",
+  "THAI",
+  "VIETNAMESE",
+] as const;
+
+export type CuisineCode = (typeof CUISINES)[number];
+
+// Русскоязычные названия категорий.
+export const CUISINE_LABELS: Record<CuisineCode, string> = {
+  ITALIAN: "Итальянская",
+  RUSSIAN: "Русская",
+  HOME_STYLE: "Домашняя",
+  FRENCH: "Французская",
+  CHINESE: "Китайская",
+  JAPANESE: "Японская",
+  KOREAN: "Корейская",
+  INDIAN: "Индийская",
+  GEORGIAN: "Грузинская",
+  ARMENIAN: "Армянская",
+  UZBEK: "Узбекская",
+  MEXICAN: "Мексиканская",
+  AMERICAN: "Американская",
+  GREEK: "Греческая",
+  TURKISH: "Турецкая",
+  SPANISH: "Испанская",
+  GERMAN: "Немецкая",
+  THAI: "Тайская",
+  VIETNAMESE: "Вьетнамская",
+};
 ```
 
 ### ./app/data/foodPlaces.ts
@@ -1218,46 +1602,255 @@ export function getYandexMapsUrl(place: FoodPlace): string {
 ### ./app/data/ingredients.ts
 
 ```typescript
-// Описывает фиксированный справочник ингредиентов приложения.
-
+// Фиксированный справочник. ID не зависят от языка.
 export type Ingredient = {
   id: string;
   name: string;
+  parentId?: string;
 };
 
 export const ingredients: Ingredient[] = [
-  { id: "spaghetti", name: "Спагетти" },
-  { id: "egg", name: "Яйцо" },
-  { id: "pecorino", name: "Сыр пекорино" },
-  { id: "guanciale", name: "Гуанчале" },
-  { id: "black-pepper", name: "Чёрный перец" },
-  { id: "salt", name: "Соль" },
 
-  { id: "flour", name: "Пшеничная мука" },
-  { id: "milk", name: "Молоко" },
-  { id: "sugar", name: "Сахар" },
-  { id: "vegetable-oil", name: "Растительное масло" },
-
-  { id: "chicken-breast", name: "Куриная грудка" },
+  // Овощи, зелень и грибы
   { id: "potato", name: "Картофель" },
   { id: "carrot", name: "Морковь" },
-  { id: "onion", name: "Репчатый лук" },
-  { id: "water", name: "Вода" },
+  { id: "beetroot", name: "Свёкла" },
+  { id: "onion-group", name: "Лук" },
+  { id: "onion", name: "Репчатый лук", parentId: "onion-group" },
+  { id: "red-onion", name: "Красный лук", parentId: "onion" },
+  { id: "shallot", name: "Лук-шалот", parentId: "onion-group" },
+  { id: "green-onion", name: "Зелёный лук", parentId: "onion-group" },
+  { id: "leek", name: "Лук-порей", parentId: "onion-group" },
+  { id: "garlic", name: "Чеснок" },
+  { id: "tomato", name: "Помидор" },
+  { id: "cherry-tomato", name: "Помидоры черри", parentId: "tomato" },
+  { id: "cucumber", name: "Огурец" },
+  { id: "sweet-pepper", name: "Сладкий перец" },
+  { id: "chili-pepper", name: "Перец чили" },
+  { id: "cabbage", name: "Капуста" },
+  { id: "white-cabbage", name: "Белокочанная капуста", parentId: "cabbage" },
+  { id: "red-cabbage", name: "Краснокочанная капуста", parentId: "cabbage" },
+  { id: "chinese-cabbage", name: "Пекинская капуста", parentId: "cabbage" },
+  { id: "cauliflower", name: "Цветная капуста", parentId: "cabbage" },
+  { id: "broccoli", name: "Брокколи", parentId: "cabbage" },
+  { id: "brussels-sprouts", name: "Брюссельская капуста", parentId: "cabbage" },
+  { id: "zucchini", name: "Кабачок" },
+  { id: "eggplant", name: "Баклажан" },
+  { id: "pumpkin", name: "Тыква" },
+  { id: "radish", name: "Редис" },
+  { id: "turnip", name: "Репа" },
+  { id: "celery", name: "Сельдерей" },
+  { id: "celery-root", name: "Корень сельдерея", parentId: "celery" },
+  { id: "celery-stalk", name: "Стебель сельдерея", parentId: "celery" },
+  { id: "spinach", name: "Шпинат" },
+  { id: "lettuce", name: "Листовой салат" },
+  { id: "arugula", name: "Руккола" },
+  { id: "dill", name: "Укроп" },
+  { id: "parsley", name: "Петрушка" },
+  { id: "cilantro", name: "Кинза" },
+  { id: "basil", name: "Базилик" },
+  { id: "mint", name: "Мята" },
+  { id: "mushroom", name: "Грибы" },
+  { id: "champignon", name: "Шампиньоны", parentId: "mushroom" },
+  { id: "oyster-mushroom", name: "Вешенки", parentId: "mushroom" },
+  { id: "porcini", name: "Белые грибы", parentId: "mushroom" },
+  { id: "chanterelle", name: "Лисички", parentId: "mushroom" },
 
-  { id: "cottage-cheese", name: "Творог" },
-  { id: "starch", name: "Крахмал" },
-  { id: "sour-cream", name: "Сметана" },
-  { id: "vanillin", name: "Ванилин" },
+  // Фрукты и ягоды
+  { id: "apple", name: "Яблоко" },
+  { id: "pear", name: "Груша" },
+  { id: "banana", name: "Банан" },
+  { id: "orange", name: "Апельсин" },
+  { id: "lemon", name: "Лимон" },
+  { id: "lime", name: "Лайм" },
+  { id: "mandarin", name: "Мандарин" },
+  { id: "grapefruit", name: "Грейпфрут" },
+  { id: "peach", name: "Персик" },
+  { id: "apricot", name: "Абрикос" },
+  { id: "plum", name: "Слива" },
+  { id: "grape", name: "Виноград" },
+  { id: "pineapple", name: "Ананас" },
+  { id: "mango", name: "Манго" },
+  { id: "avocado", name: "Авокадо" },
+  { id: "kiwi", name: "Киви" },
+  { id: "strawberry", name: "Клубника" },
+  { id: "raspberry", name: "Малина" },
+  { id: "blueberry", name: "Черника" },
+  { id: "cranberry", name: "Клюква" },
+  { id: "cherry", name: "Вишня" },
+  { id: "blackcurrant", name: "Чёрная смородина" },
+  { id: "raisin", name: "Изюм" },
+  { id: "prune", name: "Чернослив" },
+  { id: "dried-apricot", name: "Курага" },
   { id: "lemon-zest", name: "Цедра лимона" },
   { id: "orange-zest", name: "Цедра апельсина" },
 
-  { id: "hunting-sausages", name: "Охотничьи сосиски" },
-  { id: "creamy-sausages", name: "Сливочные сосиски" },
+  // Мясо, птица и мясные продукты
+  { id: "chicken", name: "Курица" },
+  { id: "chicken-breast", name: "Куриная грудка", parentId: "chicken" },
+  { id: "chicken-wing", name: "Куриные крылышки", parentId: "chicken" },
+  { id: "chicken-drumstick", name: "Куриные голени", parentId: "chicken" },
+  { id: "chicken-thigh", name: "Куриные бёдра", parentId: "chicken" },
+  { id: "chicken-leg-quarter", name: "Куриные окорочка", parentId: "chicken" },
+  { id: "chicken-liver", name: "Куриная печень", parentId: "chicken" },
+  { id: "turkey", name: "Индейка" },
+  { id: "turkey-breast", name: "Грудка индейки", parentId: "turkey" },
+  { id: "duck", name: "Утка" },
+  { id: "beef", name: "Говядина" },
+  { id: "beef-tenderloin", name: "Говяжья вырезка", parentId: "beef" },
+  { id: "beef-liver", name: "Говяжья печень", parentId: "beef" },
+  { id: "pork", name: "Свинина" },
+  { id: "pork-neck", name: "Свиная шея", parentId: "pork" },
+  { id: "pork-tenderloin", name: "Свиная вырезка", parentId: "pork" },
+  { id: "pork-ribs", name: "Свиные рёбра", parentId: "pork" },
+  { id: "lamb", name: "Баранина" },
+  { id: "minced-meat", name: "Мясной фарш" },
+  { id: "minced-beef", name: "Говяжий фарш", parentId: "minced-meat" },
+  { id: "minced-pork", name: "Свиной фарш", parentId: "minced-meat" },
+  { id: "minced-chicken", name: "Куриный фарш", parentId: "minced-meat" },
+  { id: "bacon", name: "Бекон" },
   { id: "ham", name: "Ветчина" },
-  { id: "tomato-paste", name: "Томатная паста" },
-  { id: "dill", name: "Укроп" },
-  { id: "parsley", name: "Петрушка" },
+  { id: "guanciale", name: "Гуанчале" },
+  { id: "sausages", name: "Сосиски" },
+  { id: "hunting-sausages", name: "Охотничьи сосиски", parentId: "sausages" },
+  { id: "creamy-sausages", name: "Сливочные сосиски", parentId: "sausages" },
+  { id: "salami", name: "Салями" },
 
+  // Рыба и морепродукты
+  { id: "salmon", name: "Лосось" },
+  { id: "trout", name: "Форель" },
+  { id: "cod", name: "Треска" },
+  { id: "pollock", name: "Минтай" },
+  { id: "mackerel", name: "Скумбрия" },
+  { id: "herring", name: "Сельдь" },
+  { id: "tuna", name: "Тунец" },
+  { id: "pike-perch", name: "Судак" },
+  { id: "shrimp", name: "Креветки" },
+  { id: "squid", name: "Кальмар" },
+  { id: "mussels", name: "Мидии" },
+
+  // Молочные продукты и яйца
+  { id: "milk", name: "Молоко" },
+  { id: "cream", name: "Сливки" },
+  { id: "sour-cream", name: "Сметана" },
+  { id: "cottage-cheese", name: "Творог" },
+  { id: "kefir", name: "Кефир" },
+  { id: "yogurt", name: "Йогурт" },
+  { id: "butter", name: "Сливочное масло" },
+  { id: "cheese", name: "Сыр" },
+  { id: "pecorino", name: "Сыр пекорино", parentId: "cheese" },
+  { id: "parmesan", name: "Пармезан", parentId: "cheese" },
+  { id: "mozzarella", name: "Моцарелла", parentId: "cheese" },
+  { id: "cheddar", name: "Чеддер", parentId: "cheese" },
+  { id: "gouda", name: "Гауда", parentId: "cheese" },
+  { id: "feta", name: "Фета", parentId: "cheese" },
+  { id: "cream-cheese", name: "Сливочный сыр", parentId: "cheese" },
+  { id: "mascarpone", name: "Маскарпоне", parentId: "cheese" },
+  { id: "egg", name: "Яйцо" },
+  { id: "quail-egg", name: "Перепелиное яйцо", parentId: "egg" },
+
+  // Мука, крупы и макароны
+  { id: "flour-group", name: "Мука" },
+  { id: "flour", name: "Пшеничная мука", parentId: "flour-group" },
+  { id: "rye-flour", name: "Ржаная мука", parentId: "flour-group" },
+  { id: "rice-flour", name: "Рисовая мука", parentId: "flour-group" },
+  { id: "corn-flour", name: "Кукурузная мука", parentId: "flour-group" },
+  { id: "oat-flour", name: "Овсяная мука", parentId: "flour-group" },
+  { id: "starch", name: "Крахмал" },
+  { id: "potato-starch", name: "Картофельный крахмал", parentId: "starch" },
+  { id: "corn-starch", name: "Кукурузный крахмал", parentId: "starch" },
+  { id: "rice", name: "Рис" },
+  { id: "buckwheat", name: "Гречневая крупа" },
+  { id: "oats", name: "Овсяные хлопья" },
+  { id: "semolina", name: "Манная крупа" },
+  { id: "millet", name: "Пшено" },
+  { id: "barley", name: "Перловая крупа" },
+  { id: "bulgur", name: "Булгур" },
+  { id: "couscous", name: "Кускус" },
+  { id: "quinoa", name: "Киноа" },
+  { id: "pasta", name: "Макаронные изделия" },
+  { id: "spaghetti", name: "Спагетти", parentId: "pasta" },
+  { id: "penne", name: "Пенне", parentId: "pasta" },
+  { id: "fusilli", name: "Фузилли", parentId: "pasta" },
+  { id: "lasagna-sheets", name: "Листы лазаньи", parentId: "pasta" },
+  { id: "bread", name: "Хлеб" },
+  { id: "breadcrumbs", name: "Панировочные сухари" },
+
+  // Бобовые, орехи и семена
+  { id: "beans", name: "Фасоль" },
+  { id: "white-beans", name: "Белая фасоль", parentId: "beans" },
+  { id: "red-beans", name: "Красная фасоль", parentId: "beans" },
+  { id: "chickpeas", name: "Нут" },
+  { id: "lentils", name: "Чечевица" },
+  { id: "peas", name: "Горох" },
+  { id: "walnut", name: "Грецкий орех" },
+  { id: "almond", name: "Миндаль" },
+  { id: "hazelnut", name: "Фундук" },
+  { id: "cashew", name: "Кешью" },
+  { id: "peanut", name: "Арахис" },
+  { id: "sesame", name: "Кунжут" },
+  { id: "sunflower-seeds", name: "Семена подсолнечника" },
+
+  // Масла и жиры
+  { id: "vegetable-oil", name: "Растительное масло" },
+  { id: "sunflower-oil", name: "Подсолнечное масло", parentId: "vegetable-oil" },
+  { id: "olive-oil", name: "Оливковое масло", parentId: "vegetable-oil" },
+  { id: "sesame-oil", name: "Кунжутное масло", parentId: "vegetable-oil" },
+  { id: "coconut-oil", name: "Кокосовое масло", parentId: "vegetable-oil" },
+  { id: "ghee", name: "Топлёное масло" },
+
+  // Специи и продукты для выпечки
+  { id: "salt", name: "Соль" },
+  { id: "sugar", name: "Сахар" },
+  { id: "brown-sugar", name: "Коричневый сахар", parentId: "sugar" },
+  { id: "powdered-sugar", name: "Сахарная пудра" },
+  { id: "black-pepper", name: "Чёрный перец" },
+  { id: "white-pepper", name: "Белый перец" },
+  { id: "paprika", name: "Паприка" },
+  { id: "smoked-paprika", name: "Копчёная паприка", parentId: "paprika" },
+  { id: "cinnamon", name: "Корица" },
+  { id: "nutmeg", name: "Мускатный орех" },
+  { id: "cumin", name: "Зира" },
+  { id: "coriander", name: "Кориандр (семена)" },
+  { id: "turmeric", name: "Куркума" },
+  { id: "ginger", name: "Имбирь" },
+  { id: "oregano", name: "Орегано" },
+  { id: "thyme", name: "Тимьян" },
+  { id: "rosemary", name: "Розмарин" },
+  { id: "bay-leaf", name: "Лавровый лист" },
+  { id: "cloves", name: "Гвоздика" },
+  { id: "vanillin", name: "Ванилин" },
+  { id: "vanilla", name: "Ваниль" },
+  { id: "baking-powder", name: "Разрыхлитель" },
+  { id: "baking-soda", name: "Пищевая сода" },
+  { id: "yeast", name: "Дрожжи" },
+  { id: "dry-yeast", name: "Сухие дрожжи", parentId: "yeast" },
+  { id: "fresh-yeast", name: "Прессованные дрожжи", parentId: "yeast" },
+  { id: "cocoa", name: "Какао-порошок" },
+  { id: "chocolate", name: "Шоколад" },
+  { id: "dark-chocolate", name: "Тёмный шоколад", parentId: "chocolate" },
+  { id: "milk-chocolate", name: "Молочный шоколад", parentId: "chocolate" },
+  { id: "gelatin", name: "Желатин" },
+  { id: "honey", name: "Мёд" },
+
+  // Соусы, консервы и прочее
+  { id: "water", name: "Вода" },
+  { id: "tomato-paste", name: "Томатная паста" },
+  { id: "ketchup", name: "Кетчуп" },
+  { id: "mayonnaise", name: "Майонез" },
+  { id: "mustard", name: "Горчица" },
+  { id: "soy-sauce", name: "Соевый соус" },
+  { id: "vinegar", name: "Уксус" },
+  { id: "apple-vinegar", name: "Яблочный уксус", parentId: "vinegar" },
+  { id: "balsamic-vinegar", name: "Бальзамический уксус", parentId: "vinegar" },
+  { id: "pickled-cucumber", name: "Маринованные огурцы" },
+  { id: "olives", name: "Оливки" },
+  { id: "capers", name: "Каперсы" },
+  { id: "canned-corn", name: "Консервированная кукуруза" },
+  { id: "broth", name: "Бульон" },
+  { id: "chicken-broth", name: "Куриный бульон", parentId: "broth" },
+  { id: "beef-broth", name: "Говяжий бульон", parentId: "broth" },
+  { id: "vegetable-broth", name: "Овощной бульон", parentId: "broth" },
 ];
 
 export function getIngredient(id: string): Ingredient | undefined {
@@ -2186,6 +2779,32 @@ export function getRecipe(id: string): Recipe | undefined {
   font-size: 13px;
   font-weight: 700;
 }
+
+/* Состояния получения рецептов с сервера. */
+.feedback {
+  margin-top: 24px;
+  padding: 16px;
+  border: 1px solid #d8cfc5;
+  border-radius: 12px;
+  background: #faf5ef;
+}
+
+.retryButton {
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid #8b4a2f;
+  border-radius: 8px;
+  background: #fff;
+  color: #8b4a2f;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.retryButton:focus-visible {
+  outline: 3px solid #8b4a2f;
+  outline-offset: 3px;
+}
 ```
 
 ### ./app/gallery/_components/FoodMap.module.css
@@ -2204,14 +2823,25 @@ export function getRecipe(id: string): Recipe | undefined {
 }
 
 .map {
+  position: relative;
+  align-self: start;
   width: 100%;
-  min-height: 480px;
+  min-width: 0;
+  height: 480px;
   overflow: hidden;
 
   border: 1px solid #d8cfc5;
   border-radius: 12px;
 
   background: #eee5dc;
+}
+
+/* Внутренний контейнер Яндекс Карт не участвует в расчёте
+   размеров grid-строки и не может увеличивать высоту страницы. */
+.mapViewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
 }
 
 .sidebar {
@@ -2344,7 +2974,7 @@ export function getRecipe(id: string): Recipe | undefined {
   }
 
   .map {
-    min-height: 360px;
+    height: 360px;
   }
 }
 
@@ -2360,9 +2990,9 @@ export function getRecipe(id: string): Recipe | undefined {
   }
 
   .map {
-   width: calc(100% + 28px);
+    width: calc(100% + 28px);
     margin-inline: -14px;
-    min-height: 320px;
+    height: 320px;
     border-left: 0;
     border-right: 0;
     border-radius: 0;
@@ -2392,7 +3022,7 @@ export function getRecipe(id: string): Recipe | undefined {
 import Script from "next/script";
 import { useEffect, useRef, useState } from "react";
 
-import type { Recipe } from "../../data/recipes";
+import type { RecipeCardDTO } from "../../types/recipes";
 import {
   getYandexMapsUrl,
   type FoodPlace,
@@ -2466,9 +3096,9 @@ declare global {
 type FoodMapProps = {
   places: FoodPlace[];
   relations: RecipePlace[];
-  recipes: Recipe[];
+  recipes: RecipeCardDTO[];
   onOpenRecipe: (
-    recipe: Recipe,
+    recipe: RecipeCardDTO,
     trigger: HTMLButtonElement,
   ) => void;
 };
@@ -2556,6 +3186,9 @@ export default function FoodMap({
     let map: YandexMap | null = null;
     let resizeObserver: ResizeObserver | null = null;
     let resizeFrame: number | null = null;
+    let lastWidth = 0;
+    let lastHeight = 0;
+    let removeResizeListener: (() => void) | undefined;
 
     ymaps.ready(
       () => {
@@ -2573,22 +3206,42 @@ export default function FoodMap({
           mapRef.current = map;
           placemarkRefs.current.clear();
 
-          // После изменения размеров контейнера сообщаем карте новую ширину.
-          if (typeof ResizeObserver !== "undefined") {
-            resizeObserver = new ResizeObserver(() => {
-              if (resizeFrame !== null) {
-                cancelAnimationFrame(resizeFrame);
-              }
+          // Размеры задаёт внешняя обёртка, а не содержимое карты.
+          // Подгоняем карту только при реальном изменении размеров.
+          const container = containerRef.current;
+          const scheduleResize = () => {
+            if (disposed || resizeFrame !== null) {
+              return;
+            }
 
-              resizeFrame = requestAnimationFrame(() => {
-                if (!disposed) {
-                  map?.container.fitToViewport();
-                }
-                resizeFrame = null;
-              });
+            resizeFrame = requestAnimationFrame(() => {
+              resizeFrame = null;
+              if (disposed) return;
+
+              const width = container.clientWidth;
+              const height = container.clientHeight;
+              if (width === 0 || height === 0) {
+                lastWidth = 0;
+                lastHeight = 0;
+                return;
+              }
+              if (width === lastWidth && height === lastHeight) return;
+
+              lastWidth = width;
+              lastHeight = height;
+              map?.container.fitToViewport();
             });
-            resizeObserver.observe(containerRef.current);
+          };
+
+          if (typeof ResizeObserver !== "undefined") {
+            resizeObserver = new ResizeObserver(scheduleResize);
+            resizeObserver.observe(container);
+          } else {
+            window.addEventListener("resize", scheduleResize);
+            removeResizeListener = () =>
+              window.removeEventListener("resize", scheduleResize);
           }
+          scheduleResize();
 
           places.forEach((place) => {
             const placemark = new ymaps.Placemark(
@@ -2633,6 +3286,7 @@ export default function FoodMap({
 
       // Отключаем наблюдение за размерами контейнера.
       resizeObserver?.disconnect();
+      removeResizeListener?.();
 
       // Отменяем запланированный пересчёт размеров.
       if (resizeFrame !== null) {
@@ -2645,7 +3299,7 @@ export default function FoodMap({
 
       map?.destroy();
     };
-    }, [apiKey, scriptReady, places]);
+  }, [apiKey, scriptReady, places]);
 
   useEffect(() => {
     // Ждём, пока Яндекс Карты полностью инициализируются.
@@ -2696,7 +3350,7 @@ export default function FoodMap({
   );
 
   const relatedRecipes = recipes.filter((recipe) =>
-    relatedRecipeIds.has(recipe.id),
+    relatedRecipeIds.has(recipe.slug),
   );
 
   return (
@@ -2746,11 +3400,12 @@ export default function FoodMap({
 
       <div className={styles.layout}>
         <div
-          ref={containerRef}
           className={styles.map}
           role="region"
           aria-label="Карта мест рядом с ГУАП"
-        />
+        >
+          <div ref={containerRef} className={styles.mapViewport} />
+        </div>
 
         <div className={styles.sidebar}>
           <h3>Выберите место</h3>
@@ -3062,7 +3717,7 @@ export default function FoodMap({
   text-decoration: underline;
 }
 
-/* Примечание о временном хранении. */
+/* Сообщение о выполнении запроса. */
 .favoriteNote {
   margin-top: 16px !important;
   margin-bottom: 0;
@@ -3078,6 +3733,17 @@ export default function FoodMap({
   outline: 3px solid #8b4a2f;
   outline-offset: 3px;
 }
+
+.favoriteButton:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.favoriteError {
+  margin-top: 16px !important;
+  color: #9e3026;
+  font-size: 14px;
+}
 ```
 
 ### ./app/gallery/_components/RecipeModal.tsx
@@ -3088,7 +3754,7 @@ export default function FoodMap({
 
 import Image from "next/image";
 import Link from "next/link";
-import { useDemoAuth } from "../../providers/DemoAuthProvider";
+import { useAuth } from "../../providers/AuthProvider";
 import {
   useEffect,
   useId,
@@ -3097,15 +3763,18 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import type { Recipe } from "../../data/recipes";
+import type { RecipeCardDTO } from "../../types/recipes";
+import { CUISINE_LABELS } from "../../data/cuisines";
 import styles from "./RecipeModal.module.css";
 
 type RecipeModalProps = {
-  recipe: Recipe;
+  recipe: RecipeCardDTO;
   onClose: () => void;
   returnFocusRef: RefObject<HTMLButtonElement | null>;
 
   isFavorite: boolean;
+  favoritePending: boolean;
+  favoriteError: string | null;
   onToggleFavorite: () => void;
 };
 
@@ -3114,9 +3783,11 @@ export default function RecipeModal({
   onClose,
   returnFocusRef,
   isFavorite,
+  favoritePending,
+  favoriteError,
   onToggleFavorite,
 }: RecipeModalProps) {
-  const { user } = useDemoAuth();
+  const { user, status } = useAuth();
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -3234,7 +3905,7 @@ export default function RecipeModal({
           {recipe.image ? (
             <Image
               src={recipe.image}
-              alt={recipe.imageAlt}
+              alt={recipe.imageAlt || recipe.title}
               fill
               sizes="(max-width: 480px) calc(100vw - 48px), (max-width: 720px) calc(100vw - 80px), 632px"
               className={styles.image}
@@ -3251,7 +3922,7 @@ export default function RecipeModal({
 
             <dl className={styles.info}>
                 <dt>Кухня</dt>
-                <dd>{recipe.cuisine}</dd>
+                <dd>{recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Кухня не указана"}</dd>
 
                 <dt>Время приготовления</dt>
                 <dd>{recipe.cookingTimeMinutes} мин.</dd>
@@ -3261,11 +3932,15 @@ export default function RecipeModal({
             </dl>
    
             <div className={styles.actions}>
-                {user ? (
+                {status === "loading" ? (
+                    <span role="status">Проверяем сессию…</span>
+                ) : user ? (
                     <button
                     className={styles.favoriteButton}
                     type="button"
                     aria-pressed={isFavorite}
+                    disabled={favoritePending}
+                    aria-busy={favoritePending}
                     onClick={onToggleFavorite}
                     >
                     {isFavorite
@@ -3283,17 +3958,18 @@ export default function RecipeModal({
 
                 <Link
                     className={styles.recipeLink}
-                    href={`/recipes/${recipe.id}`}
+                    href={`/recipes/${recipe.slug}`}
                 >
                     Открыть полный рецепт
                 </Link>
             </div>
 
-            <p className={styles.favoriteNote}>
-                Избранное работает в демонстрационном режиме.
-                Оно не сохраняется в базе данных и сбрасывается
-                при обновлении страницы.
-            </p>
+            {favoriteError ? (
+              <p className={styles.favoriteError} role="alert">{favoriteError}</p>
+            ) : null}
+            {favoritePending ? (
+              <p className={styles.favoriteNote} role="status">Сохраняем изменения…</p>
+            ) : null}
 
         </div>
       </div>
@@ -3306,146 +3982,162 @@ export default function RecipeModal({
 ### ./app/gallery/_components/RecipesGallery.tsx
 
 ```tsx
-
 "use client";
 
 import Image from "next/image";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CUISINE_LABELS } from "../../data/cuisines";
 import { foodPlaces, recipePlaces } from "../../data/foodPlaces";
+import { fetchRecipeCards, setRecipeFavorite, RecipeApiError, recipeErrorMessage } from "../../lib/recipe-api";
+import { useAuth } from "../../providers/AuthProvider";
+import type { RecipeCardDTO } from "../../types/recipes";
 import FoodMap from "./FoodMap";
-
-import type { Recipe } from "../../data/recipes";
-import { useDemoAuth } from "../../providers/DemoAuthProvider";
 import RecipeModal from "./RecipeModal";
 import styles from "../Gallery.module.css";
 
-type RecipesGalleryProps = {
-  recipes: Recipe[];
-};
+type GalleryState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "success"; recipes: RecipeCardDTO[] };
 
-export default function RecipesGallery({
-  recipes,
-}: RecipesGalleryProps) {
-  const { user } = useDemoAuth();
+export default function RecipesGallery() {
+  const { user, status } = useAuth();
+  if (status === "loading") {
+    return <p role="status" className={styles.feedback}>Проверяем сессию…</p>;
+  }
+  // При смене аккаунта прежние данные и запросы не используются.
+  return <GalleryContent key={user?.id ?? "guest"} />;
+}
 
-  // Рецепт, открытый в модальном окне.
-  const [selectedRecipe, setSelectedRecipe] =
-    useState<Recipe | null>(null);
+function GalleryContent() {
+  const { user, refresh, pending: authPending } = useAuth();
+  const [state, setState] = useState<GalleryState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [pendingIds, setPendingIds] = useState<Set<number>>(() => new Set());
+  const [favoriteErrors, setFavoriteErrors] = useState<Record<number, string>>({});
+  const inFlight = useRef(new Set<number>());
+  const active = useRef(false);
+  const selectedButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  // Идентификаторы рецептов, добавленных в избранное.
-  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(
-    () => new Set(),
-  );
+  useEffect(() => {
+    active.current = true;
+    const controller = new AbortController();
+    // Начальное loading задано при создании состояния; retry задаёт его в обработчике.
+    void fetchRecipeCards(controller.signal).then((recipes) => {
+      if (!controller.signal.aborted) setState({ status: "success", recipes });
+    }).catch((cause: unknown) => {
+      if (!controller.signal.aborted) setState({ status: "error", message: recipeErrorMessage(cause) });
+    });
+    return () => {
+      active.current = false;
+      controller.abort();
+    };
+  }, [attempt]);
 
-  // Карточка, на которую нужно вернуть фокус после закрытия.
-  const selectedButtonRef = useRef<HTMLButtonElement | null>(
-    null,
-  );
+  function retry() {
+    setState({ status: "loading" });
+    setAttempt((value) => value + 1);
+  }
 
-  const closeModal = useCallback(() => {
-    setSelectedRecipe(null);
+  const closeModal = useCallback(() => setSelectedId(null), []);
+  const openRecipeFromMap = useCallback((recipe: RecipeCardDTO, trigger: HTMLButtonElement) => {
+    selectedButtonRef.current = trigger;
+    setSelectedId(recipe.id);
   }, []);
 
-  // Открываем рецепт, выбранный через карту.
-  // Запоминаем кнопку для корректного возврата фокуса.
-  const openRecipeFromMap = useCallback(
-    (recipe: Recipe, trigger: HTMLButtonElement) => {
-      selectedButtonRef.current = trigger;
-      setSelectedRecipe(recipe);
-    },
-    [],
-  );
-
-  // Добавление или удаление рецепта из учебного избранного.
-  function toggleFavorite(recipeId: string) {
-    if (!user) {
-      return;
+  async function toggleFavorite(recipe: RecipeCardDTO) {
+    if (!user || authPending || inFlight.current.has(recipe.id)) return;
+    const id = recipe.id;
+    inFlight.current.add(id);
+    setPendingIds((current) => new Set(current).add(id));
+    setFavoriteErrors((current) => ({ ...current, [id]: "" }));
+    try {
+      const isFavorite = await setRecipeFavorite(id, !recipe.isFavorite);
+      if (!active.current) return;
+      setState((current) => current.status === "success" ? {
+        ...current,
+        recipes: current.recipes.map((item) => item.id === id ? { ...item, isFavorite } : item),
+      } : current);
+    } catch (cause) {
+      if (!active.current) return;
+      setFavoriteErrors((current) => ({ ...current, [id]: recipeErrorMessage(cause) }));
+      if (cause instanceof RecipeApiError && cause.status === 401) await refresh();
+    } finally {
+      inFlight.current.delete(id);
+      if (active.current) setPendingIds((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
     }
-
-    setFavoriteIds((current) => {
-      // Создаём новый Set, не изменяя предыдущее состояние.
-      const next = new Set(current);
-
-      if (next.has(recipeId)) {
-        next.delete(recipeId);
-      } else {
-        next.add(recipeId);
-      }
-
-      return next;
-    });
   }
+
+  const recipes = state.status === "success" ? state.recipes : [];
+  const selectedRecipe = recipes.find((recipe) => recipe.id === selectedId);
 
   return (
     <>
-      <div className={styles.grid}>
-        {recipes.map((recipe) => (
-          <button
-            key={recipe.id}
-            type="button"
-            className={styles.card}
-            aria-haspopup="dialog"
-            onClick={(event) => {
-              selectedButtonRef.current = event.currentTarget;
-              setSelectedRecipe(recipe);
-            }}
-          >
-            <span className={styles.imageWrap}>
-              {recipe.image ? (
-                <Image
-                  src={recipe.image}
-                  alt={recipe.imageAlt}
-                  fill
-                  sizes="(max-width: 530px) calc(100vw - 24px), (max-width: 790px) calc(50vw - 24px), 300px"
-                  loading={recipe.id === "pancakes" ? "eager" : "lazy"}
-                  className={styles.image}
-                />
-              ) : (
-                <span className={styles.placeholder}>
-                  Фото пока отсутствует
+      {state.status === "loading" ? (
+        <p className={styles.feedback} role="status">Рецепты загружаются…</p>
+      ) : state.status === "error" ? (
+        <div className={styles.feedback}>
+          <p role="alert">{state.message}</p>
+          <button type="button" className={styles.retryButton} onClick={retry}>Повторить попытку</button>
+        </div>
+      ) : recipes.length === 0 ? (
+        <p className={styles.feedback} role="status">Рецептов пока нет.</p>
+      ) : (
+        <div className={styles.grid}>
+          {recipes.map((recipe) => (
+            <button
+              key={recipe.id}
+              type="button"
+              className={styles.card}
+              aria-haspopup="dialog"
+              onClick={(event) => {
+                selectedButtonRef.current = event.currentTarget;
+                setSelectedId(recipe.id);
+              }}
+            >
+              <span className={styles.imageWrap}>
+                {recipe.image ? (
+                  <Image
+                    src={recipe.image}
+                    alt={recipe.imageAlt || recipe.title}
+                    fill
+                    sizes="(max-width: 530px) calc(100vw - 24px), (max-width: 790px) calc(50vw - 24px), 300px"
+                    loading={recipe.slug === "pancakes" ? "eager" : "lazy"}
+                    className={styles.image}
+                  />
+                ) : (
+                  <span className={styles.placeholder}>Фото пока отсутствует</span>
+                )}
+              </span>
+              <span className={styles.cardContent}>
+                <span className={styles.cardTitle}>{recipe.title}</span>
+                <span className={styles.description}>{recipe.summary}</span>
+                <span className={styles.meta}>
+                  {recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Кухня не указана"} · {recipe.cookingTimeMinutes} мин.
                 </span>
-              )}
-            </span>
-
-            <span className={styles.cardContent}>
-              <span className={styles.cardTitle}>
-                {recipe.title}
+                {user && recipe.isFavorite ? (
+                  <span className={styles.favoriteMark}>★ В избранном</span>
+                ) : null}
               </span>
-
-              <span className={styles.description}>
-                {recipe.summary}
-              </span>
-
-              <span className={styles.meta}>
-                {recipe.cuisine} · {recipe.cookingTimeMinutes} мин.
-              </span>
-
-              {user && favoriteIds.has(recipe.id) ? (
-                <span className={styles.favoriteMark}>
-                  ★ В избранном
-                </span>
-              ) : null}
-            </span>
-          </button>
-        ))}
-      </div>
-
-      <FoodMap
-        places={foodPlaces}
-        relations={recipePlaces}
-        recipes={recipes}
-        onOpenRecipe={openRecipeFromMap}
-      />
-
+            </button>
+          ))}
+        </div>
+      )}
+      <FoodMap places={foodPlaces} relations={recipePlaces} recipes={recipes} onOpenRecipe={openRecipeFromMap} />
       {selectedRecipe ? (
         <RecipeModal
           recipe={selectedRecipe}
           onClose={closeModal}
           returnFocusRef={selectedButtonRef}
-          isFavorite={favoriteIds.has(selectedRecipe.id)}
-          onToggleFavorite={() =>
-            toggleFavorite(selectedRecipe.id)
-          }
+          isFavorite={selectedRecipe.isFavorite}
+          favoritePending={authPending || pendingIds.has(selectedRecipe.id)}
+          favoriteError={favoriteErrors[selectedRecipe.id] || null}
+          onToggleFavorite={() => { void toggleFavorite(selectedRecipe); }}
         />
       ) : null}
     </>
@@ -3456,7 +4148,6 @@ export default function RecipesGallery({
 ### ./app/gallery/page.tsx
 
 ```tsx
-import { recipes } from "../data/recipes";
 import RecipesGallery from "./_components/RecipesGallery";
 
 export default function GalleryPage() {
@@ -3471,7 +4162,7 @@ export default function GalleryPage() {
         его описание и перейти к приготовлению.
       </p>
 
-      <RecipesGallery recipes={recipes} />
+      <RecipesGallery />
     </main>
   );
 }
@@ -3785,7 +4476,7 @@ import type { ReactNode } from "react";
 
 import "./globals.css";
 import BurgerMenu from "./ui/BurgerMenu/BurgerMenu";
-import DemoAuthProvider from "./providers/DemoAuthProvider";
+import AuthProvider from "./providers/AuthProvider";
 
 export const metadata: Metadata = {
   title: "Электронная книга рецептов",
@@ -3802,10 +4493,10 @@ export default function RootLayout({
   return (
     <html lang="ru">
       <body>
-        <DemoAuthProvider>
+        <AuthProvider>
           <BurgerMenu />
           {children}
-        </DemoAuthProvider>
+        </AuthProvider>
       </body>
     </html>
   );
@@ -3961,6 +4652,144 @@ if (process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma;
 }
 
+```
+
+### ./app/lib/recipe-api.ts
+
+```typescript
+// Клиентские запросы к API рецептов и избранного.
+import type { RecipeCardDTO } from "../types/recipes";
+
+export class RecipeApiError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+    this.name = "RecipeApiError";
+  }
+}
+
+async function request(path: string, options: RequestInit = {}): Promise<unknown> {
+  const response = await fetch(path, {
+    ...options,
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const errors = data && typeof data === "object" && "errors" in data
+      ? data.errors : null;
+    const message = response.status < 500 && Array.isArray(errors) &&
+      errors.length > 0 && errors.every((item) => typeof item === "string")
+      ? errors.join(" ") : "Не удалось выполнить запрос. Повторите попытку.";
+    throw new RecipeApiError(response.status, message);
+  }
+  return data;
+}
+
+export async function fetchRecipeCards(
+  signal?: AbortSignal,
+  scope: "all" | "favorites" = "all",
+): Promise<RecipeCardDTO[]> {
+  const path = scope === "favorites" ? "/api/recipes?scope=favorites" : "/api/recipes";
+  const data = await request(path, { signal });
+  if (!data || typeof data !== "object" || !("recipes" in data) || !Array.isArray(data.recipes)) {
+    throw new Error("Сервер вернул некорректный список рецептов.");
+  }
+  // Данные создаются типизированным серверным DTO; проверяем форму ответа.
+  return data.recipes as RecipeCardDTO[];
+}
+
+export async function setRecipeFavorite(recipeId: number, favorite: boolean): Promise<boolean> {
+  const data = await request(`/api/favorites/${recipeId}`, {
+    method: favorite ? "POST" : "DELETE",
+  });
+  if (!data || typeof data !== "object" || !("recipeId" in data) || data.recipeId !== recipeId ||
+      !("isFavorite" in data) || typeof data.isFavorite !== "boolean") {
+    throw new Error("Сервер вернул некорректное состояние избранного.");
+  }
+  return data.isFavorite;
+}
+
+export function recipeErrorMessage(cause: unknown): string {
+  // Ошибки сети (TypeError) не содержат полезных пользователю подробностей.
+  return cause instanceof Error && !(cause instanceof TypeError)
+    ? cause.message : "Не удалось связаться с сервером. Повторите попытку.";
+}
+```
+
+### ./app/lib/recipe-calculations.ts
+
+```typescript
+import type { IngredientQuantity } from "../data/recipes";
+import type { RecipeIngredientDTO } from "../types/recipes";
+
+export type RecipeQuantities = Record<number, IngredientQuantity>;
+
+// Создаём независимую копию исходных количеств для локального состояния.
+export function createInitialQuantities(
+  recipe: { ingredients: RecipeIngredientDTO[] },
+): RecipeQuantities {
+  return Object.fromEntries(
+    recipe.ingredients.map((ingredient) => [ingredient.id, { ...ingredient.quantity }]),
+  );
+}
+
+function isPositiveFinite(value: number): boolean {
+  return Number.isFinite(value) && value > 0;
+}
+
+// Масштабируем только числовые значения; «по вкусу» и т.п. не меняются.
+export function scaleQuantity(
+  quantity: IngredientQuantity,
+  factor: number,
+): IngredientQuantity {
+  if (quantity.type === "exact") {
+    return { ...quantity, amount: quantity.amount * factor };
+  }
+  if (quantity.type === "range") {
+    return { ...quantity, min: quantity.min * factor, max: quantity.max * factor };
+  }
+  return { ...quantity };
+}
+
+// Доля относится к текущему общему количеству, а не к исходным порциям.
+// null означает, что конкретный расход на этапе не указан.
+export function getStepQuantity(
+  quantity: IngredientQuantity,
+  fraction: number | null,
+): IngredientQuantity | null {
+  if (fraction === null || !isPositiveFinite(fraction) || fraction > 1 || quantity.type === "qualitative") {
+    return null;
+  }
+  return scaleQuantity(quantity, fraction);
+}
+
+// Весь рецепт масштабируется относительно ТЕКУЩЕГО количества выбранного
+// ингредиента. Возвращаем null при некорректных или непредставимых числах.
+export function recalculateRecipe(
+  quantities: RecipeQuantities,
+  servings: number,
+  ingredientId: number,
+  newAmount: number,
+): { quantities: RecipeQuantities; servings: number } | null {
+  const selected = quantities[ingredientId];
+  if (!selected || selected.type !== "exact" || !isPositiveFinite(selected.amount) || !isPositiveFinite(newAmount)) {
+    return null;
+  }
+  const factor = newAmount / selected.amount;
+  const nextServings = servings * factor;
+  if (!isPositiveFinite(factor) || !isPositiveFinite(nextServings)) return null;
+
+  const next: RecipeQuantities = {};
+  for (const [id, quantity] of Object.entries(quantities)) {
+    const scaled = Number(id) === ingredientId
+      ? { ...selected, amount: newAmount }
+      : scaleQuantity(quantity, factor);
+    if (scaled.type === "exact" && !isPositiveFinite(scaled.amount)) return null;
+    if (scaled.type === "range" && (!isPositiveFinite(scaled.min) || !isPositiveFinite(scaled.max) || scaled.max <= scaled.min)) return null;
+    next[Number(id)] = scaled;
+  }
+  return { quantities: next, servings: nextServings };
+}
 ```
 
 ### ./app/lib/recipe-import/normalize.ts
@@ -4286,6 +5115,7 @@ export const MEASUREMENT_UNITS = [
 ```typescript
 import { z } from "zod";
 import { NUMERIC_UNITS, QUALITATIVE_UNITS } from "./units";
+import { CUISINES } from "../../data/cuisines";
 
 // PostgreSQL DECIMAL(12,3) хранит не более 9 цифр перед точкой
 // и 3 цифр после. Не округляем внешние данные молча.
@@ -4366,7 +5196,7 @@ export const recipeImportSchema = z.object({
   formatVersion: z.literal(1),
   title: z.string().trim().min(2).max(200),
   summary: z.string().trim().min(1).max(10_000),
-  cuisine: z.enum(["ITALIAN", "RUSSIAN", "HOME_STYLE"]).nullable().optional(),
+  cuisine: z.enum(CUISINES).nullable().optional(),
   baseServings: z.number().int().positive(),
   cookingTimeMinutes: z.number().int().nonnegative(),
   image: optionalText(2048),
@@ -4440,6 +5270,192 @@ export function parseRecipeImport(data: unknown): RecipeImportInput {
 }
 ```
 
+### ./app/lib/recipes.ts
+
+```typescript
+import type { Prisma } from "@prisma/client";
+import { prisma } from "./prisma";
+import { NUMERIC_UNITS, QUALITATIVE_UNITS } from "./recipe-import/units";
+import type {
+  RecipeCardDTO,
+  RecipeDetailsDTO,
+  RecipeIngredientDTO,
+} from "../types/recipes";
+
+// Выбираем только необходимые поля. Email и passwordHash автора не нужны.
+const cardSelect = {
+  id: true,
+  slug: true,
+  title: true,
+  summary: true,
+  cuisine: true,
+  baseServings: true,
+  cookingTimeMinutes: true,
+  image: true,
+  imageAlt: true,
+  author: { select: { id: true, name: true } },
+} satisfies Prisma.RecipeSelect;
+
+const detailsSelect = {
+  ...cardSelect,
+  videoUrl: true,
+  ingredients: {
+    orderBy: { id: "asc" },
+    select: {
+      id: true,
+      measurement: {
+        select: {
+          ingredient: { select: { id: true, name: true } },
+          unit: { select: { code: true, kind: true } },
+          amount: true,
+          maxAmount: true,
+        },
+      },
+    },
+  },
+  steps: {
+    orderBy: { position: "asc" },
+    select: {
+      id: true,
+      position: true,
+      description: true,
+      image: true,
+      imageAlt: true,
+      durationMinutes: true,
+      usages: {
+        orderBy: { id: "asc" },
+        select: { recipeIngredientId: true, fraction: true },
+      },
+    },
+  },
+} satisfies Prisma.RecipeSelect;
+
+type CardRow = Prisma.RecipeGetPayload<{ select: typeof cardSelect }>;
+type DetailsRow = Prisma.RecipeGetPayload<{ select: typeof detailsSelect }>;
+type MeasurementRow = DetailsRow["ingredients"][number]["measurement"];
+
+// Восстанавливаем exact / range / qualitative из нормализованной модели БД.
+function toQuantity(measurement: MeasurementRow): RecipeIngredientDTO["quantity"] {
+  const { unit, amount, maxAmount } = measurement;
+
+  if (unit.kind === "QUALITATIVE") {
+    const value = QUALITATIVE_UNITS.find((code) => code === unit.code);
+    if (!value || amount !== null || maxAmount !== null) {
+      throw new Error("Некорректное качественное количество в БД.");
+    }
+    return { type: "qualitative", value };
+  }
+
+  const numericUnit = NUMERIC_UNITS.find((code) => code === unit.code);
+  if (!numericUnit || amount === null) {
+    throw new Error("Некорректное числовое количество в БД.");
+  }
+
+  if (maxAmount !== null) {
+    return {
+      type: "range",
+      min: amount.toNumber(),
+      max: maxAmount.toNumber(),
+      unit: numericUnit,
+    };
+  }
+
+  return { type: "exact", amount: amount.toNumber(), unit: numericUnit };
+}
+
+// Один запрос для избранного всего списка; гость не обращается к FavoriteRecipe.
+async function getFavoriteIds(
+  userId: string | null,
+  recipeIds: number[],
+): Promise<Set<number>> {
+  if (!userId || recipeIds.length === 0) return new Set<number>();
+
+  const favorites = await prisma.favoriteRecipe.findMany({
+    where: { userId, recipeId: { in: recipeIds } },
+    select: { recipeId: true },
+  });
+  return new Set(favorites.map((item) => item.recipeId));
+}
+
+function toCardDTO(row: CardRow, favoriteIds: Set<number>): RecipeCardDTO {
+  return {
+    id: row.id,
+    slug: row.slug,
+    title: row.title,
+    summary: row.summary,
+    cuisine: row.cuisine,
+    baseServings: row.baseServings,
+    cookingTimeMinutes: row.cookingTimeMinutes,
+    image: row.image,
+    imageAlt: row.imageAlt,
+    author: row.author,
+    isFavorite: favoriteIds.has(row.id),
+  };
+}
+
+// userId передаётся только серверным кодом после проверки сессии.
+export async function getRecipeCards(
+  userId: string | null = null,
+  scope: "all" | "favorites" = "all",
+): Promise<RecipeCardDTO[]> {
+  // Даже при прямом вызове серверной функции не выдаём чужое избранное.
+  if (scope === "favorites" && !userId) {
+    throw new Error("Для получения избранного необходима авторизация.");
+  }
+
+  const where: Prisma.RecipeWhereInput = scope === "favorites" && userId
+    ? { favorites: { some: { userId } } }
+    : {};
+
+  const rows = await prisma.recipe.findMany({
+    where,
+    orderBy: { id: "asc" },
+    select: cardSelect,
+  });
+  // Для отфильтрованного списка связь уже проверена в WHERE.
+  const favoriteIds = scope === "favorites"
+    ? new Set(rows.map((row) => row.id))
+    : await getFavoriteIds(userId, rows.map((row) => row.id));
+  return rows.map((row) => toCardDTO(row, favoriteIds));
+}
+
+export async function getRecipeDetails(
+  slug: string,
+  userId: string | null = null,
+): Promise<RecipeDetailsDTO | null> {
+  const row = await prisma.recipe.findUnique({
+    where: { slug },
+    select: detailsSelect,
+  });
+  if (!row) return null;
+
+  const favoriteIds = await getFavoriteIds(userId, [row.id]);
+
+  return {
+    ...toCardDTO(row, favoriteIds),
+    videoUrl: row.videoUrl,
+    ingredients: row.ingredients.map(({ id, measurement }) => ({
+      id,
+      ingredientId: measurement.ingredient.id,
+      name: measurement.ingredient.name,
+      quantity: toQuantity(measurement),
+    })),
+    steps: row.steps.map((step) => ({
+      id: step.id,
+      position: step.position,
+      description: step.description,
+      image: step.image,
+      imageAlt: step.imageAlt,
+      durationMinutes: step.durationMinutes,
+      ingredients: step.usages.map((usage) => ({
+        recipeIngredientId: usage.recipeIngredientId,
+        fraction: usage.fraction?.toNumber() ?? null,
+      })),
+    })),
+  };
+}
+```
+
 ### ./app/lib/validation.ts
 
 ```typescript
@@ -4500,86 +5516,148 @@ export default function HomePage() {
 }
 ```
 
-### ./app/providers/DemoAuthProvider.tsx
+### ./app/providers/AuthProvider.tsx
 
 ```tsx
-// Хранит учебное состояние пользователя и предоставляет вход и выход через React Context.
-
 "use client";
 
 import {
-  createContext,
-  useContext,
-  useMemo,
-  useState,
+  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type ReactNode,
 } from "react";
 
-// Описываем данные учебного пользователя.
-export type DemoUser = {
-  name: string;
-  email: string;
+export type UserDTO = { id: string; name: string; email: string };
+export type AuthStatus = "loading" | "authenticated" | "guest";
+
+type AuthContextValue = {
+  user: UserDTO | null;
+  status: AuthStatus;
+  pending: boolean;
+  error: string | null;
+  refresh: () => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
+  register: (name: string, email: string, password: string, confirmPassword: string) => Promise<void>;
+  logout: () => Promise<void>;
 };
-// Задаём контракт данных и функций контекста.
-type DemoAuthContextValue = {
-  user: DemoUser | null;
-  login: (email: string) => void;
-  register: (name: string, email: string) => void;
-  logout: () => void;
-};
 
-const DemoAuthContext = createContext<DemoAuthContextValue | null>(null);
+const AuthContext = createContext<AuthContextValue | null>(null);
 
-export default function DemoAuthProvider({
-  children,
-}: Readonly<{
-  children: ReactNode;
-}>) {
-  const [user, setUser] = useState<DemoUser | null>(null);
-
-  const value = useMemo<DemoAuthContextValue>(
-    () => ({
-      user,
-
-      login(email) {
-        const name = email.split("@")[0]?.trim() || "Пользователь";
-
-        setUser({
-          name,
-          email,
-        });
-      },
-
-      register(name, email) {
-        setUser({
-          name: name.trim(),
-          email,
-        });
-      },
-
-      logout() {
-        setUser(null);
-      },
-    }),
-    [user],
-  );
-
-  return (
-    <DemoAuthContext.Provider value={value}>
-      {children}
-    </DemoAuthContext.Provider>
-  );
+function isUser(value: unknown): value is UserDTO {
+  if (!value || typeof value !== "object") return false;
+  const user = value as Record<string, unknown>;
+  return typeof user.id === "string" && typeof user.name === "string" && typeof user.email === "string";
 }
 
-export function useDemoAuth(): DemoAuthContextValue {
-  const context = useContext(DemoAuthContext);
-
-  if (!context) {
-    throw new Error(
-      "useDemoAuth должен использоваться внутри DemoAuthProvider",
-    );
+// Сервер возвращает errors: string[]. Не показываем технические исключения.
+async function request(path: string, options: RequestInit = {}): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch(path, { ...options, credentials: "same-origin", cache: "no-store" });
+  } catch {
+    throw new Error("Не удалось связаться с сервером. Повторите попытку.");
   }
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const errors = data && typeof data === "object" && "errors" in data ? data.errors : null;
+    if (response.status < 500 && Array.isArray(errors) && errors.length && errors.every((item) => typeof item === "string")) {
+      throw new Error(errors.join(" "));
+    }
+    throw new Error("Не удалось выполнить запрос. Повторите попытку.");
+  }
+  return data;
+}
 
+function readUser(data: unknown): UserDTO | null {
+  if (data && typeof data === "object" && "user" in data) {
+    if (data.user === null) return null;
+    if (isUser(data.user)) {
+      const { id, name, email } = data.user;
+      return { id, name, email };
+    }
+  }
+  throw new Error("Сервер вернул некорректные данные пользователя.");
+}
+
+export default function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<UserDTO | null>(null);
+  const [status, setStatus] = useState<AuthStatus>("loading");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const busy = useRef(false);
+  // Старый GET /me не должен перезаписать более новое состояние после входа или выхода.
+  const version = useRef(0);
+
+  const loadSession = useCallback((signal?: AbortSignal): Promise<void> => {
+    if (busy.current || signal?.aborted) {
+      return Promise.resolve();
+    }
+
+    const current = ++version.current;
+
+    return request("/api/auth/me", { signal })
+      .then(readUser)
+      .then((next) => {
+        if (signal?.aborted || current !== version.current) return;
+
+        setUser(next);
+        setStatus(next ? "authenticated" : "guest");
+        setError(null);
+      })
+      .catch((cause: unknown) => {
+        if (signal?.aborted || current !== version.current) return;
+
+        setUser(null);
+        setStatus("guest");
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Не удалось проверить сессию."
+        );
+      });
+  }, []);
+
+  const refresh = useCallback(() => loadSession(), [loadSession]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadSession(controller.signal);
+    return () => controller.abort();
+  }, [loadSession]);
+
+  const mutate = useCallback(async (path: string, payload?: Record<string, string>) => {
+    if (busy.current) throw new Error("Дождитесь завершения предыдущего запроса.");
+    busy.current = true;
+    ++version.current;
+    setPending(true);
+    try {
+      const data = await request(path, {
+        method: "POST",
+        ...(payload ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
+      });
+      const next = path === "/api/auth/logout" ? null : readUser(data);
+      if (path !== "/api/auth/logout" && !next) throw new Error("Сервер не вернул пользователя.");
+      setUser(next);
+      setStatus(next ? "authenticated" : "guest");
+      setError(null);
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }, []);
+
+  const value = useMemo<AuthContextValue>(() => ({
+    user, status, pending, error, refresh,
+    login: (email, password) => mutate("/api/auth/login", { email, password }),
+    register: (name, email, password, confirmPassword) => mutate("/api/auth/register", { name, email, password, confirmPassword }),
+    logout: () => mutate("/api/auth/logout"),
+  }), [user, status, pending, error, refresh, mutate]);
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const context = useContext(AuthContext);
+  if (!context) throw new Error("useAuth должен использоваться внутри AuthProvider");
   return context;
 }
 ```
@@ -4832,31 +5910,33 @@ export function useDemoAuth(): DemoAuthContextValue {
 ### ./app/recipes/[id]/_components/RecipeDetails.tsx
 
 ```tsx
-// Реализует интерактивное отображение ингридиентов и этапов приготовлени,
-// а также локальный пересчёт количества ингридиентов без повторного получения рецепта.
+// Реализует интерактивное отображение ингредиентов и этапов приготовлени,
+// а также локальный пересчёт количества ингредиентов без повторного получения рецепта.
 "use client";
 
-import { useState } from "react";
-import { getIngredient } from "../../../data/ingredients";
-import type {
-  IngredientQuantity,
-  Recipe,
-  RecipeIngredient,
-} from "../../../data/recipes";
+import { useEffect, useRef, useState } from "react";
+import type { IngredientQuantity } from "../../../data/recipes";
+import type { RecipeDetailsDTO, RecipeIngredientDTO } from "../../../types/recipes";
+import {
+  createInitialQuantities,
+  getStepQuantity,
+  recalculateRecipe,
+  type RecipeQuantities,
+} from "../../../lib/recipe-calculations";
 import styles from "./RecipeDetails.module.css";
 
 // Описываем данные, которые серверная страница передаёт криентскому компоненту.
 type RecipeDetailsProps = {
-  recipe: Recipe;
+  recipe: RecipeDetailsDTO;
 };
 
 // Определение двух режимов изменения количества:
-// только выбранный ингридиент или пропорциональный пересчёт всего рецепта.
+// только выбранный ингредиент или пропорциональный пересчёт всего рецепта.
 type RecalculationMode = "single" | "all";
 
-// Хранение состояня редактированрия одного ингридиента
+// Хранение состояня редактированрия одного ингредиента
 type EditingState = {
-  ingredientId: string;
+  ingredientId: number;
   mode: RecalculationMode;
   value: string;
   error: string;
@@ -4885,14 +5965,11 @@ const qualitativeLabels = {
   "for-serving": "для подачи",
 } as const;
 
-// Получение отображаемого названия ингридиента из общего справачника
+// Получение отображаемого названия ингредиента из общего справачника
 function getIngredientName(
-  recipeIngredient: RecipeIngredient,
+  recipeIngredient: RecipeIngredientDTO,
 ): string {
-  return (
-    getIngredient(recipeIngredient.ingredientId)?.name ??
-    recipeIngredient.ingredientId
-  );
+  return recipeIngredient.name;
 }
 
 // Форматирование количества порций:
@@ -4936,7 +6013,7 @@ function formatAmount(
 }
 
 // Форматирование итоговой строки количества для точных,
-// диапазонных и ненормированных ингридиентов
+// диапазонных и ненормированных ингредиентов
 function formatQuantity(quantity: IngredientQuantity): string {
   if (quantity.type === "qualitative") {
     return qualitativeLabels[quantity.value];
@@ -4960,21 +6037,8 @@ function formatQuantity(quantity: IngredientQuantity): string {
   )} ${unit}`;
 }
 
-// Создание локальной копии исходных количеств ингридиентов.
-// Используется для интерактивного пересчёта без изменения самого объекта recipe
-function createInitialQuantities(
-  recipe: Recipe,
-): Record<string, IngredientQuantity> {
-  return Object.fromEntries(
-    recipe.ingredients.map((ingredient) => [
-      ingredient.id,
-      ingredient.quantity,
-    ]),
-  );
-}
-
 // Сравнение исходного и текущего количества, чтобы определить,
-// изменялся ли пользователем ингридиент
+// изменялся ли пользователем ингредиент
 function quantityChanged(
   original: IngredientQuantity,
   current: IngredientQuantity,
@@ -5014,18 +6078,48 @@ function quantityChanged(
 export default function RecipeDetails({
   recipe,
 }: RecipeDetailsProps) {
-  // Хранение текущего кол-ва ингридиентов отдельно от исходных данных рецепта
+  // Хранение текущего кол-ва ингредиентов отдельно от исходных данных рецепта
   const [quantities, setQuantities] = useState<
-    Record<string, IngredientQuantity>
+    RecipeQuantities
   >(() => createInitialQuantities(recipe));
 
   // Хранение текущего расчётного коли-ва порций после пропорциональных изменений
   const [currentServings, setCurrentServings] =
     useState(recipe.baseServings);
 
-  // Хранение id ингридиента, для которого открыто меню действий
+  // Хранение id ингредиента, для которого открыто меню действий
   const [openMenuId, setOpenMenuId] =
-    useState<string | null>(null);
+    useState<number | null>(null);
+
+  const openActionsRef = useRef<HTMLDivElement>(null);
+
+  // Меню действий не модальное: Tab свободно перемещает фокус,
+  // а клик вне меню или уход фокуса в другое окно закрывает его.
+  useEffect(() => {
+    if (openMenuId === null) return;
+
+    const actions = openActionsRef.current;
+    if (!actions) return;
+
+    actions.querySelector<HTMLButtonElement>("[data-first-action]")?.focus();
+
+    function closeOnOutsidePointer(event: PointerEvent) {
+      if (event.target instanceof Node && !actions?.contains(event.target)) {
+        setOpenMenuId((current) => current === openMenuId ? null : current);
+      }
+    }
+
+    function closeOnWindowBlur() {
+      setOpenMenuId((current) => current === openMenuId ? null : current);
+    }
+
+    document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+    window.addEventListener("blur", closeOnWindowBlur);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+      window.removeEventListener("blur", closeOnWindowBlur);
+    };
+  }, [openMenuId]);
 
   // Хранение данных текущего редактируемого количества
   const [editing, setEditing] =
@@ -5033,17 +6127,17 @@ export default function RecipeDetails({
 
   // Проверка, отличается ли хотя бы одно текущее кол-во от исходного 
   // (для кнопки сброса)
-  const hasChanges = recipe.ingredients.some((ingredient) =>
+  const hasChanges = currentServings !== recipe.baseServings || recipe.ingredients.some((ingredient) =>
     quantityChanged(
       ingredient.quantity,
       quantities[ingredient.id] ?? ingredient.quantity,
     ),
   );
 
-  // Перевод выбранного ингридиента в режим редактирования
+  // Перевод выбранного ингредиента в режим редактирования
   // запоминание выбранного способа пересчёта
   function startEditing(
-    ingredient: RecipeIngredient,
+    ingredient: RecipeIngredientDTO,
     mode: RecalculationMode,
   ) {
     const quantity =
@@ -5064,7 +6158,7 @@ export default function RecipeDetails({
   }
 
   // Применения введённого количества
-  // В режиме single изменяется только выбранный ингридиент,
+  // В режиме single изменяется только выбранный ингредиент,
   // а в режиме all вычисляется коэффициент и масштабируется весь рецепт
   function applyEditing() {
     if (!editing) {
@@ -5112,39 +6206,15 @@ export default function RecipeDetails({
       return;
     }
 
-    // Вычилление коэффициента относительно текущего количества,
-    // поэтому повторные пересчёты выполняются последовательно
-    const factor = newAmount / currentQuantity.amount;
+    // Масштабируем текущие количества и порции локально, без HTTP-запросов.
+    const next = recalculateRecipe(quantities, currentServings, ingredient.id, newAmount);
+    if (!next) {
+      setEditing({ ...editing, error: "Невозможно выполнить пересчёт с таким количеством." });
+      return;
+    }
 
-    setQuantities((current) => {
-      const next = { ...current };
-
-      // Масштавирование числовых и диапазонных количеств,
-      // оставляя качественные значения вроде "по вкусу" без изменений
-      for (const recipeIngredient of recipe.ingredients) {
-        const quantity =
-          current[recipeIngredient.id] ??
-          recipeIngredient.quantity;
-
-        if (quantity.type === "exact") {
-          next[recipeIngredient.id] = {
-            ...quantity,
-            amount: quantity.amount * factor,
-          };
-        } else if (quantity.type === "range") {
-          next[recipeIngredient.id] = {
-            ...quantity,
-            min: quantity.min * factor,
-            max: quantity.max * factor,
-          };
-        }
-      }
-
-      return next;
-    });
-
-    // Порции изменяются тем же коэфициентом, что и остальной рецепт
-    setCurrentServings((current) => current * factor);
+    setQuantities(next.quantities);
+    setCurrentServings(next.servings);
     setEditing(null);
   }
 
@@ -5156,35 +6226,9 @@ export default function RecipeDetails({
     setOpenMenuId(null);
   }
 
-  // Пересчитывание кол-ва ингридиентов внутри внутри отдельного этапа,
-  // пропорционально изменению его общего кол-ва в рецепте
-  function getStepAmount(
-    recipeIngredient: RecipeIngredient,
-    baseAmount: number,
-  ): number {
-    if (recipeIngredient.quantity.type !== "exact") {
-      return baseAmount;
-    }
-
-    // Сравнение текущего кол-ва с исходным и применяем тот же коэффициент к этапу
-    const currentQuantity =
-      quantities[recipeIngredient.id] ??
-      recipeIngredient.quantity;
-
-    if (currentQuantity.type !== "exact") {
-      return baseAmount;
-    }
-
-    const factor =
-      currentQuantity.amount /
-      recipeIngredient.quantity.amount;
-
-    return baseAmount * factor;
-  }
-
   return (
     <>
-      {/* Вывод интреактивного списка ингридиентов и управление пересчётом */}
+      {/* Вывод интреактивного списка ингредиентов и управление пересчётом */}
       <section>
         <div className={styles.sectionHeader}>
           <div>
@@ -5209,7 +6253,7 @@ export default function RecipeDetails({
         </div>
 
         <ul className={styles.ingredientList}>
-          {/* Построение строки для каждого ингридиента из исходного массива рецепта */}
+          {/* Построение строки для каждого ингредиента из исходного массива рецепта */}
           {recipe.ingredients.map((ingredient) => {
             const quantity =
               quantities[ingredient.id] ??
@@ -5296,7 +6340,36 @@ export default function RecipeDetails({
                   ) : null}
                 </div>
 
-                <div className={styles.actions}>
+                <div
+                  className={styles.actions}
+                  ref={openMenuId === ingredient.id ? openActionsRef : null}
+                  onBlur={(event) => {
+                    if (
+                      !event.relatedTarget ||
+                      !event.currentTarget.contains(event.relatedTarget as Node)
+                    ) {
+                      setOpenMenuId((current) =>
+                        current === ingredient.id ? null : current,
+                      );
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape" || openMenuId !== ingredient.id) {
+                      return;
+                    }
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.currentTarget.querySelector<HTMLButtonElement>("[data-menu-trigger]")?.focus();
+                    setOpenMenuId(null);
+                  }}
+                  onMouseDown={(event) => {
+                    // В Safari клик по кнопке может снять фокус, не
+                    // передав его другой кнопке. Не закрываем меню до click.
+                    if (openMenuId === ingredient.id && event.button === 0) {
+                      event.preventDefault();
+                    }
+                  }}
+                >
                   {canRecalculate ? (
                     <>
                       {/* Меню позволяет локальное изменение или пересчёт всего рецепта */}
@@ -5309,12 +6382,15 @@ export default function RecipeDetails({
                         aria-expanded={
                           openMenuId === ingredient.id
                         }
-                        onClick={() => {
-                          setOpenMenuId((current) =>
-                            current === ingredient.id
-                              ? null
-                              : ingredient.id,
-                          );
+                        data-menu-trigger
+                        aria-controls={openMenuId === ingredient.id ? `ingredient-actions-${ingredient.id}` : undefined}
+                        onClick={(event) => {
+                          if (openMenuId === ingredient.id) {
+                            event.currentTarget.focus();
+                            setOpenMenuId(null);
+                          } else {
+                            setOpenMenuId(ingredient.id);
+                          }
                         }}
                       >
                         ⋯
@@ -5323,11 +6399,13 @@ export default function RecipeDetails({
                       {openMenuId === ingredient.id ? (
                         <div
                           className={styles.actionMenu}
-                          role="menu"
+                          id={`ingredient-actions-${ingredient.id}`}
+                          role="group"
+                          aria-label={`Способ пересчёта: ${getIngredientName(ingredient)}`}
                         >
                           <button
                             type="button"
-                            role="menuitem"
+                            data-first-action
                             onClick={() =>
                               startEditing(
                                 ingredient,
@@ -5335,12 +6413,11 @@ export default function RecipeDetails({
                               )
                             }
                           >
-                            Изменить только этот ингридиент
+                            Изменить только этот ингредиент
                           </button>
 
                           <button
                             type="button"
-                            role="menuitem"
                             onClick={() =>
                               startEditing(
                                 ingredient,
@@ -5368,7 +6445,7 @@ export default function RecipeDetails({
       </section>
 
       {/* Вывод этапов приготовления с количествами,
-          синхранизированными с текущим состоянием ингридиентов  */}
+          синхранизированными с текущим состоянием ингредиентов  */}
       <section>
         <h2>Приготовление</h2>
 
@@ -5381,7 +6458,7 @@ export default function RecipeDetails({
               step.ingredients.length > 0 ? (
                 <ul className={styles.stepIngredients}>
                   {step.ingredients.map((usage) => {
-                    // Нахождение основного ингридиента, на который ссылается текущий этап
+                    // Нахождение основного ингредиента, на который ссылается текущий этап
                     const recipeIngredient =
                       recipe.ingredients.find(
                         (ingredient) =>
@@ -5393,25 +6470,18 @@ export default function RecipeDetails({
                       return null;
                     }
 
+                    const stepQuantity = getStepQuantity(
+                      quantities[recipeIngredient.id] ?? recipeIngredient.quantity,
+                      usage.fraction,
+                    );
+
                     return (
                       <li key={usage.recipeIngredientId}>
                         {getIngredientName(
                           recipeIngredient,
                         )}
 
-                        {usage.amount !== undefined &&
-                        recipeIngredient.quantity.type !==
-                          "qualitative"
-                          ? ` — ${formatAmount(
-                                getStepAmount(recipeIngredient, usage.amount),
-                                recipeIngredient.quantity.unit,
-                              )} ${
-                              unitLabels[
-                                recipeIngredient.quantity
-                                  .unit
-                              ]
-                            }`
-                          : ""}
+                        {stepQuantity ? ` — ${formatQuantity(stepQuantity)}` : ""}
                       </li>
                     );
                   })}
@@ -5432,8 +6502,12 @@ export default function RecipeDetails({
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { getRecipe } from "../../data/recipes";
+import { CUISINE_LABELS } from "../../data/cuisines";
+import { getRecipeDetails } from "../../lib/recipes";
 import RecipeDetails from "./_components/RecipeDetails";
+
+// Данные загружаются при серверном рендеринге страницы.
+export const dynamic = "force-dynamic";
 
 type RecipePageProps = {
   params: Promise<{
@@ -5446,7 +6520,12 @@ export default async function RecipePage({
 }: RecipePageProps) {
   const { id } = await params;
 
-  const recipe = getRecipe(id);
+  // Название сегмента [id] сохранено, но его значение является slug.
+  if (id.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
+    notFound();
+  }
+
+  const recipe = await getRecipeDetails(id);
 
   if (!recipe) {
     notFound();
@@ -5465,7 +6544,7 @@ export default async function RecipePage({
 
         <dl className="recipe-info">
           <dt>Кухня</dt>
-          <dd>{recipe.cuisine}</dd>
+          <dd>{recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Не указана"}</dd>
 
           <dt>Базовое количество порций</dt>
           <dd>{recipe.baseServings}</dd>
@@ -5475,7 +6554,7 @@ export default async function RecipePage({
         </dl>
       </section>
 
-      <RecipeDetails recipe={recipe} />
+      <RecipeDetails key={recipe.id} recipe={recipe} />
 
       {recipe.videoUrl ? (
         <section>
@@ -5498,9 +6577,14 @@ export default async function RecipePage({
 
 ```tsx
 import Link from "next/link";
-import { recipes } from "../data/recipes";
+import { CUISINE_LABELS } from "../data/cuisines";
+import { getRecipeCards } from "../lib/recipes";
 
-export default function RecipesPage() {
+// Читаем актуальный каталог при серверном рендеринге, а не при build.
+export const dynamic = "force-dynamic";
+
+export default async function RecipesPage() {
+  const recipes = await getRecipeCards();
   return (
     <main>
       <h1>Каталог рецептов</h1>
@@ -5508,6 +6592,8 @@ export default function RecipesPage() {
       <p>
         Выберите рецепт, чтобы посмотреть подробную информацию о нём.
       </p>
+
+      {recipes.length === 0 ? <p>Рецептов пока нет.</p> : null}
 
       <div className="card-grid">
         {recipes.map((recipe) => (
@@ -5517,7 +6603,7 @@ export default function RecipesPage() {
             <p>{recipe.summary}</p>
 
             <p>
-              <strong>Кухня:</strong> {recipe.cuisine}
+              <strong>Кухня:</strong> {recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Не указана"}
             </p>
 
             <p>
@@ -5525,7 +6611,7 @@ export default function RecipesPage() {
               {recipe.cookingTimeMinutes} мин.
             </p>
 
-            <Link href={`/recipes/${recipe.id}`}>Открыть рецепт</Link>
+            <Link href={`/recipes/${recipe.slug}`}>Открыть рецепт</Link>
           </article>
         ))}
       </div>
@@ -5589,6 +6675,62 @@ export default function HomePage() {
     </main>
   );
 }
+```
+
+### ./app/types/recipes.ts
+
+```typescript
+// DTO для передачи рецептов между сервером и интерфейсом.
+// Используем существующую модель количества (только тип, без статических данных).
+import type { IngredientQuantity } from "../data/recipes";
+import type { CuisineCode } from "../data/cuisines";
+
+export type RecipeAuthorDTO = {
+  id: string;
+  name: string;
+};
+
+export type RecipeCardDTO = {
+  id: number;
+  slug: string;
+  title: string;
+  summary: string;
+  cuisine: CuisineCode | null;
+  baseServings: number;
+  cookingTimeMinutes: number;
+  image: string | null;
+  imageAlt: string | null;
+  author: RecipeAuthorDTO | null;
+  isFavorite: boolean;
+};
+
+export type RecipeIngredientDTO = {
+  id: number;
+  ingredientId: string;
+  name: string;
+  quantity: IngredientQuantity;
+};
+
+export type StepIngredientUsageDTO = {
+  recipeIngredientId: number;
+  fraction: number | null;
+};
+
+export type RecipeStepDTO = {
+  id: number;
+  position: number;
+  description: string;
+  image: string | null;
+  imageAlt: string | null;
+  durationMinutes: number | null;
+  ingredients: StepIngredientUsageDTO[];
+};
+
+export type RecipeDetailsDTO = RecipeCardDTO & {
+  videoUrl: string | null;
+  ingredients: RecipeIngredientDTO[];
+  steps: RecipeStepDTO[];
+};
 ```
 
 ### ./app/ui/BurgerMenu/BurgerMenu.module.css
@@ -5880,6 +7022,11 @@ export default function HomePage() {
     transition: none;
   }
 }
+
+.logoutButton:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
 ```
 
 ### ./app/ui/BurgerMenu/BurgerMenu.tsx
@@ -5898,7 +7045,7 @@ import {
   useState,
 } from "react";
 
-import { useDemoAuth } from "../../providers/DemoAuthProvider";
+import { useAuth } from "../../providers/AuthProvider";
 import styles from "./BurgerMenu.module.css";
 
 // Основные маршруты приложения.
@@ -5917,7 +7064,8 @@ function isActive(pathname: string, href: string): boolean {
 
 export default function BurgerMenu() {
   const pathname = usePathname();
-  const { user, logout } = useDemoAuth();
+  const { user, status, pending, logout } = useAuth();
+  const [logoutError, setLogoutError] = useState("");
 
   const [isOpen, setIsOpen] = useState(false);
   const [showHeader, setShowHeader] = useState(true);
@@ -6048,9 +7196,14 @@ export default function BurgerMenu() {
     };
   }, [isOpen, closeMenu]);
 
-  function handleLogout() {
-    logout();
-    closeMenu();
+  async function handleLogout() {
+    setLogoutError("");
+    try {
+      await logout();
+      closeMenu();
+    } catch (cause) {
+      setLogoutError(cause instanceof Error ? cause.message : "Не удалось выйти.");
+    }
   }
 
   return (
@@ -6131,7 +7284,9 @@ export default function BurgerMenu() {
           </nav>
 
           <div className={styles.accountArea}>
-            {user ? (
+            {status === "loading" ? (
+              <p role="status" className={styles.userInfo}>Проверяем сессию…</p>
+            ) : user ? (
               <>
                 <p className={styles.userInfo}>
                   Вы вошли как
@@ -6142,9 +7297,11 @@ export default function BurgerMenu() {
                   className={styles.logoutButton}
                   type="button"
                   onClick={handleLogout}
+                  disabled={pending}
                 >
-                  Выйти
+                  {pending ? "Выход…" : "Выйти"}
                 </button>
+                {logoutError ? <p role="alert">{logoutError}</p> : null}
               </>
             ) : (
               <Link
@@ -6211,6 +7368,10 @@ export function validateName(name: string): string | null {
     return "Введите имя.";
   }
 
+  if (name.trim().length < 2 || name.trim().length > 80) {
+    return "Имя должно содержать от 2 до 80 символов.";
+  }
+
   return null;
 }
 
@@ -6256,6 +7417,11 @@ export function validatePasswordConfirmation(
 
   return null;
 }
+
+// При входе пароль проверяет сервер, а не правила регистрации.
+export function validateLoginPassword(password: string): string | null {
+  return password ? null : "Введите пароль.";
+}
 ```
 
 ### ./eslint.config.mjs
@@ -6280,6 +7446,251 @@ const eslintConfig = defineConfig([
 
 export default eslintConfig;
 ```
+
+### ./md_merge_next_updated.py
+
+````python
+"""Создаёт all_recipe_app_code.md со снимком исходников Next.js-проекта.
+
+Положите файл в корень проекта под именем md_merge_next.py и запустите:
+    py md_merge_next.py
+
+Не копирует .env, пароли из него, node_modules, .next и бинарные файлы.
+Перед отправкой снимка другим людям всё равно проверьте, нет ли секретов в исходниках.
+"""
+
+from datetime import datetime
+from pathlib import Path
+import re
+
+
+# Скрипт должен лежать рядом с package.json.
+PROJECT_DIR = Path(__file__).resolve().parent
+OUTPUT_PATH = PROJECT_DIR / "all_recipe_app_code.md"
+
+# Исходники, Prisma, миграции, скрипты и тесты.
+SOURCE_DIRS = (
+    "app",
+    "src",
+    "components",
+    "lib",
+    "hooks",
+    "utils",
+    "types",
+    "context",
+    "contexts",
+    "data",
+    "prisma",
+    "scripts",
+    "tests",
+    "__tests__",
+    "e2e",
+)
+
+# Важные файлы конфигурации и документации в корне проекта.
+ROOT_FILES = (
+    "package.json",
+    "tsconfig.json",
+    "next.config.ts",
+    "next.config.js",
+    "next.config.mjs",
+    "eslint.config.mjs",
+    "eslint.config.js",
+    "eslint.config.ts",
+    ".eslintrc.json",
+    ".eslintrc.js",
+    ".eslintrc.cjs",
+    "postcss.config.mjs",
+    "postcss.config.js",
+    "postcss.config.ts",
+    "tailwind.config.ts",
+    "tailwind.config.js",
+    "prisma.config.ts",
+    "prisma.config.js",
+    "components.json",
+    "playwright.config.ts",
+    "vitest.config.ts",
+    ".gitignore",
+    "README.md",
+    "md_merge_next_updated.py",
+)
+
+# Расширения исходников, которые можно безопасно прочесть как текст.
+LANGUAGES = {
+    ".tsx": "tsx",
+    ".ts": "typescript",
+    ".jsx": "jsx",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".css": "css",
+    ".scss": "scss",
+    ".prisma": "prisma",
+    ".sql": "sql",
+    ".json": "json",
+    ".md": "markdown",
+    ".mdx": "mdx",
+    ".py": "python",
+    ".toml": "toml",
+    ".yml": "yaml",
+    ".yaml": "yaml",
+    ".graphql": "graphql",
+    ".gql": "graphql",
+    ".ps1": "powershell",
+    ".sh": "bash",
+    ".txt": "text",
+}
+
+# Не сканируем зависимости, сборки, кэш и сгенерированный код.
+SKIP_DIRS = {
+    ".git", ".next", "node_modules", ".turbo", ".cache", ".prisma",
+    "dist", "build", "coverage", "generated", "__pycache__", ".venv", "venv",
+}
+SKIP_FILES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb",
+              "bun.lock", "next-env.d.ts", "tsconfig.tsbuildinfo"}
+MAX_FILE_BYTES = 500_000  # Защита от случайного включения огромных файлов.
+MAX_ASSET_NAMES = 150     # В public перечисляем только имена, не содержимое.
+
+
+def is_allowed(path: Path) -> bool:
+    """Проверка, что файл относится к исходникам, а не к секретам/сборке."""
+    if not path.is_file() or path.is_symlink():
+        return False
+    relative = path.relative_to(PROJECT_DIR)
+    if any(part in SKIP_DIRS for part in relative.parts[:-1]):
+        return False
+    if path.name in SKIP_FILES or path == OUTPUT_PATH:
+        return False
+    # Ни .env, ни .env.local, ни .env.production не включаем в снимок.
+    if path.name == ".env" or path.name.startswith(".env."):
+        return False
+    return path.suffix.lower() in LANGUAGES or path.name in ROOT_FILES
+
+
+def collect_files() -> list[Path]:
+    found: set[Path] = set()
+    for filename in ROOT_FILES:
+        path = PROJECT_DIR / filename
+        if is_allowed(path):
+            found.add(path)
+
+    for dirname in SOURCE_DIRS:
+        directory = PROJECT_DIR / dirname
+        if not directory.is_dir() or directory.is_symlink():
+            continue
+        for path in directory.rglob("*"):
+            if is_allowed(path):
+                found.add(path)
+
+    return sorted(found, key=lambda p: p.relative_to(PROJECT_DIR).as_posix())
+
+
+def public_asset_names() -> list[str]:
+    directory = PROJECT_DIR / "public"
+    if not directory.is_dir() or directory.is_symlink():
+        return []
+    return sorted(
+        path.relative_to(PROJECT_DIR).as_posix()
+        for path in directory.rglob("*")
+        if path.is_file() and not path.is_symlink()
+        and not any(part in SKIP_DIRS for part in path.relative_to(PROJECT_DIR).parts[:-1])
+    )
+
+
+def example_env_names() -> list[str]:
+    """Из .env.example переносим только НАЗВАНИЯ переменных, никогда значения."""
+    example = PROJECT_DIR / ".env.example"
+    if not example.is_file() or example.is_symlink():
+        return []
+    pattern = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
+    names: set[str] = set()
+    for line in example.read_text(encoding="utf-8-sig").splitlines():
+        match = pattern.match(line)
+        if match:
+            names.add(match.group(1))
+    return sorted(names)
+
+
+def write_code_block(outfile, content: str, language: str) -> None:
+    """Подбираем длину Markdown-ограждения на случай ``` внутри исходника."""
+    longest = max((len(m.group()) for m in re.finditer(r"`+", content)), default=0)
+    fence = "`" * max(3, longest + 1)
+    outfile.write(f"{fence}{language}\n")
+    outfile.write(content)
+    if content and not content.endswith("\n"):
+        outfile.write("\n")
+    outfile.write(f"{fence}\n")
+
+
+def merge_project_files() -> None:
+    if not (PROJECT_DIR / "package.json").exists():
+        print("Ошибка: рядом со скриптом нет package.json. Поместите его в корень проекта.")
+        return
+    if not ((PROJECT_DIR / "app").is_dir() or (PROJECT_DIR / "src" / "app").is_dir()):
+        print("Ошибка: папка app/ или src/app/ не найдена.")
+        return
+
+    files = collect_files()
+    asset_names = public_asset_names()
+    env_names = example_env_names()
+    included = 0
+    skipped: list[str] = []
+
+    with OUTPUT_PATH.open("w", encoding="utf-8") as outfile:
+        outfile.write("# Recipe App: снимок исходного кода\n\n")
+        outfile.write(f"Создан: {datetime.now():%Y-%m-%d %H:%M}\n\n")
+        outfile.write("Включены исходники приложения, конфигурация, Prisma, миграции, seed и скрипты.\n")
+        outfile.write("Исключены .env-файлы, node_modules, .next, lock-файлы и бинарные данные.\n\n")
+
+        outfile.write("## Структура проекта (отобранные файлы)\n\n")
+        for path in files:
+            outfile.write(f"- `{path.relative_to(PROJECT_DIR).as_posix()}`\n")
+
+        if asset_names:
+            outfile.write("\n## Файлы в public/ (только пути, без содержимого)\n\n")
+            for path in asset_names[:MAX_ASSET_NAMES]:
+                outfile.write(f"- `{path}`\n")
+            if len(asset_names) > MAX_ASSET_NAMES:
+                outfile.write(f"\n... и ещё {len(asset_names) - MAX_ASSET_NAMES} файлов.\n")
+
+        if env_names:
+            outfile.write("\n## Переменные из .env.example (только названия)\n\n")
+            for name in env_names:
+                outfile.write(f"- `{name}`\n")
+
+        outfile.write("\n## Содержимое исходников\n")
+        for path in files:
+            relative = path.relative_to(PROJECT_DIR).as_posix()
+            try:
+                if path.stat().st_size > MAX_FILE_BYTES:
+                    skipped.append(f"{relative}: слишком большой файл")
+                    continue
+                content = path.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeError) as exc:
+                skipped.append(f"{relative}: ошибка чтения ({type(exc).__name__})")
+                continue
+
+            language = LANGUAGES.get(path.suffix.lower(), "text")
+            outfile.write(f"\n### ./{relative}\n\n")
+            write_code_block(outfile, content, language)
+            included += 1
+
+        if skipped:
+            outfile.write("\n## Пропущенные файлы\n\n")
+            for item in skipped:
+                outfile.write(f"- {item}\n")
+
+    print(f"Готово. Собрано исходных файлов: {included} из {len(files)}")
+    print(f"Названий файлов public/: {len(asset_names)}")
+    print(f"Итоговый файл: {OUTPUT_PATH}")
+    if skipped:
+        print(f"Пропущено: {len(skipped)} (подробности в итоговом Markdown)")
+    print("Перед передачей снимка проверьте, что в самом исходном коде нет секретов.")
+
+
+if __name__ == "__main__":
+    merge_project_files()
+````
 
 ### ./next.config.ts
 
@@ -6653,6 +8064,63 @@ CREATE TRIGGER "IngredientMeasurement_prevent_rewrite_trg"
     EXECUTE FUNCTION "prevent_measurement_rewrite"();
 ```
 
+### ./prisma/migrations/20261125113441_extend_recipe_model/migration.sql
+
+```sql
+-- Расширение перечня категорий кухни.
+ALTER TYPE "Cuisine" ADD VALUE 'FRENCH';
+ALTER TYPE "Cuisine" ADD VALUE 'CHINESE';
+ALTER TYPE "Cuisine" ADD VALUE 'JAPANESE';
+ALTER TYPE "Cuisine" ADD VALUE 'KOREAN';
+ALTER TYPE "Cuisine" ADD VALUE 'INDIAN';
+ALTER TYPE "Cuisine" ADD VALUE 'GEORGIAN';
+ALTER TYPE "Cuisine" ADD VALUE 'ARMENIAN';
+ALTER TYPE "Cuisine" ADD VALUE 'UZBEK';
+ALTER TYPE "Cuisine" ADD VALUE 'MEXICAN';
+ALTER TYPE "Cuisine" ADD VALUE 'AMERICAN';
+ALTER TYPE "Cuisine" ADD VALUE 'GREEK';
+ALTER TYPE "Cuisine" ADD VALUE 'TURKISH';
+ALTER TYPE "Cuisine" ADD VALUE 'SPANISH';
+ALTER TYPE "Cuisine" ADD VALUE 'GERMAN';
+ALTER TYPE "Cuisine" ADD VALUE 'THAI';
+ALTER TYPE "Cuisine" ADD VALUE 'VIETNAMESE';
+
+-- Добавление иерархии ингредиентов.
+ALTER TABLE "Ingredient"
+ADD COLUMN "parentId" VARCHAR(100);
+
+-- Добавление авторства рецептов.
+ALTER TABLE "Recipe"
+ADD COLUMN "authorId" UUID;
+
+-- Индексы для поиска.
+CREATE INDEX "Ingredient_parentId_idx"
+ON "Ingredient"("parentId");
+
+CREATE INDEX "Recipe_authorId_idx"
+ON "Recipe"("authorId");
+
+-- Связь рецепта с его автором.
+ALTER TABLE "Recipe"
+ADD CONSTRAINT "Recipe_authorId_fkey"
+FOREIGN KEY ("authorId")
+REFERENCES "User"("id")
+ON DELETE SET NULL
+ON UPDATE CASCADE;
+
+-- Самоссылочная связь ингредиентов.
+ALTER TABLE "Ingredient"
+ADD CONSTRAINT "Ingredient_parentId_fkey"
+FOREIGN KEY ("parentId")
+REFERENCES "Ingredient"("id")
+ON DELETE RESTRICT
+ON UPDATE CASCADE;
+
+-- Уникальный индекс IngredientMeasurement_combination_unique_idx
+-- из предыдущей миграции намеренно сохраняется.
+-- Он необходим для NULLS NOT DISTINCT и ON CONFLICT.
+```
+
 ### ./prisma/migrations/migration_lock.toml
 
 ```toml
@@ -6681,6 +8149,23 @@ enum Cuisine {
   ITALIAN
   RUSSIAN
   HOME_STYLE
+
+  FRENCH
+  CHINESE
+  JAPANESE
+  KOREAN
+  INDIAN
+  GEORGIAN
+  ARMENIAN
+  UZBEK
+  MEXICAN
+  AMERICAN
+  GREEK
+  TURKISH
+  SPANISH
+  GERMAN
+  THAI
+  VIETNAMESE
 }
 
 enum UnitKind {
@@ -6697,6 +8182,7 @@ model User {
   updatedAt    DateTime @updatedAt @db.Timestamptz(3)
 
   favorites FavoriteRecipe[]
+  recipes   Recipe[]
 }
 
 model Recipe {
@@ -6713,6 +8199,11 @@ model Recipe {
   createdAt          DateTime @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
 
+  // Автор пользовательского рецепта.
+  // NULL для системных и первоначальных рецептов.
+  authorId String? @db.Uuid
+  author   User?   @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
   ingredients RecipeIngredient[]
   steps       RecipeStep[]
   favorites   FavoriteRecipe[]
@@ -6721,13 +8212,21 @@ model Recipe {
   @@index([cuisine, cookingTimeMinutes])
   @@index([cookingTimeMinutes])
   @@index([title])
+  @@index([authorId])
 }
 
 model Ingredient {
-  id   String @id @db.VarChar(100)
-  name String @db.VarChar(150)
+  id       String  @id @db.VarChar(100)
+  name     String  @db.VarChar(150)
+  parentId String? @db.VarChar(100)
+
+  // Иерархическая связь ингредиентов.
+  parent   Ingredient?  @relation("IngredientHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children Ingredient[] @relation("IngredientHierarchy")
 
   measurements IngredientMeasurement[]
+
+  @@index([parentId])
 }
 
 model MeasurementUnit {
@@ -6817,13 +8316,82 @@ model FavoriteRecipe {
 }
 ```
 
+### ./prisma/seed-ingredients.ts
+
+```typescript
+import { ingredients, type Ingredient } from "../app/data/ingredients";
+import { prisma } from "../app/lib/prisma";
+
+// Проверяем весь справочник до записи в БД и располагаем родителей
+// перед дочерними ингредиентами, чтобы соблюсти внешний ключ.
+export function orderIngredients(items: readonly Ingredient[]): Ingredient[] {
+  const byId = new Map<string, Ingredient>();
+  const names = new Set<string>();
+  for (const item of items) {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.id) || item.id.length > 100) {
+      throw new Error(`Некорректный ID ингредиента: ${item.id}`);
+    }
+    if (byId.has(item.id)) {
+      throw new Error(`Повторяющийся ID ингредиента: ${item.id}`);
+    }
+    const name = item.name.trim().toLowerCase();
+    if (!name || item.name.length > 150 || names.has(name)) {
+      throw new Error(`Некорректное или повторяющееся название: ${item.name}`);
+    }
+    names.add(name);
+    byId.set(item.id, item);
+  }
+
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const ordered: Ingredient[] = [];
+
+  function visit(id: string): void {
+    if (visiting.has(id)) {
+      throw new Error(`Циклическая связь ингредиентов: ${id}`);
+    }
+    if (visited.has(id)) return;
+    const item = byId.get(id);
+    if (!item) throw new Error(`Неизвестный родительский ингредиент: ${id}`);
+
+    visiting.add(id);
+    if (item.parentId !== undefined) visit(item.parentId);
+    visiting.delete(id);
+    visited.add(id);
+    ordered.push(item);
+  }
+
+  for (const item of items) visit(item.id);
+  return ordered;
+}
+
+// Отдельное заполнение справочника без изменения рецептов и избранного.
+// Повторный запуск обновляет те же ID, а не создаёт дубликаты.
+export async function seedIngredients(): Promise<number> {
+  const ordered = orderIngredients(ingredients);
+
+  await prisma.$transaction(async (tx) => {
+    for (const item of ordered) {
+      const data = { name: item.name, parentId: item.parentId ?? null };
+      await tx.ingredient.upsert({
+        where: { id: item.id },
+        update: data,
+        create: { id: item.id, ...data },
+      });
+    }
+  }, { timeout: 60_000 });
+
+  return ordered.length;
+}
+```
+
 ### ./prisma/seed.ts
 
 ```typescript
 import "dotenv/config";
 import { hash } from "bcrypt";
 import { prisma } from "../app/lib/prisma";
-import { ingredients } from "../app/data/ingredients";
+import { seedIngredients } from "./seed-ingredients";
 import { recipes } from "../app/data/recipes";
 import { MEASUREMENT_UNITS } from "../app/lib/recipe-import/units";
 import { fromLegacyRecipe } from "../app/lib/recipe-import/normalize";
@@ -6852,13 +8420,7 @@ async function main() {
     });
   }
 
-  for (const ingredient of ingredients) {
-    await prisma.ingredient.upsert({
-      where: { id: ingredient.id },
-      update: { name: ingredient.name },
-      create: { id: ingredient.id, name: ingredient.name },
-    });
-  }
+  await seedIngredients();
 
   // bcrypt-хеш сохраняется при первой регистрации demo-пользователя.
   // Повторный seed не меняет его пароль и не сбрасывает пользовательскую сессию.
@@ -7028,6 +8590,37 @@ async function main() {
 main()
   .catch((error: unknown) => {
     console.error("Не удалось импортировать рецепт:", error);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });
+```
+
+### ./scripts/seed-ingredients.ts
+
+```typescript
+import "dotenv/config";
+import { prisma } from "../app/lib/prisma";
+import { seedIngredients } from "../prisma/seed-ingredients";
+
+async function main() {
+  const processed = await seedIngredients();
+  const [total, children] = await prisma.$transaction([
+    prisma.ingredient.count(),
+    prisma.ingredient.count({ where: { parentId: { not: null } } }),
+  ]);
+  console.table({
+    processed,
+    total,
+    roots: total - children,
+    children,
+  });
+}
+
+main()
+  .catch((error: unknown) => {
+    console.error("Ошибка заполнения справочника:", error);
     process.exitCode = 1;
   })
   .finally(async () => {

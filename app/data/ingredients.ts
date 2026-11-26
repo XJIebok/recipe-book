@@ -78,8 +78,8 @@ export const ingredients: Ingredient[] = [
   { id: "raisin", name: "Изюм" },
   { id: "prune", name: "Чернослив" },
   { id: "dried-apricot", name: "Курага" },
-  { id: "lemon-zest", name: "Цедра лимона" },
-  { id: "orange-zest", name: "Цедра апельсина" },
+  { id: "lemon-zest", name: "Цедра лимона", parentId: "lemon" },
+  { id: "orange-zest", name: "Цедра апельсина", parentId: "orange" },
 
   // Мясо, птица и мясные продукты
   { id: "chicken", name: "Курица" },

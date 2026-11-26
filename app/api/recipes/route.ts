@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/app/lib/current-user";
 import { getRecipeCards } from "@/app/lib/recipes";
+import { parseRecipeFilters, RecipeFilterError } from "@/app/validation/recipe-filters";
 
 export const runtime = "nodejs";
 
@@ -9,8 +10,9 @@ const headers = { "Cache-Control": "private, no-store" };
 
 export async function GET(request: Request) {
   try {
-    const scope = new URL(request.url).searchParams.get("scope") ?? "all";
-    if (scope !== "all" && scope !== "favorites") {
+    const params = new URL(request.url).searchParams;
+    const scope = params.get("scope") ?? "all";
+    if (params.getAll("scope").length > 1 || (scope !== "all" && scope !== "favorites")) {
       return NextResponse.json(
         { errors: ["Некорректный параметр scope."] },
         { status: 400, headers },
@@ -24,9 +26,13 @@ export async function GET(request: Request) {
         { status: 401, headers },
       );
     }
-    const recipes = await getRecipeCards(user?.id ?? null, scope);
+    const filters = parseRecipeFilters(params);
+    const recipes = await getRecipeCards(user?.id ?? null, scope, filters);
     return NextResponse.json({ recipes }, { headers });
-  } catch {
+  } catch (cause) {
+    if (cause instanceof RecipeFilterError) {
+      return NextResponse.json({ errors: [cause.message] }, { status: 400, headers });
+    }
     return NextResponse.json(
       { errors: ["Внутренняя ошибка сервера."] },
       { status: 500, headers },
