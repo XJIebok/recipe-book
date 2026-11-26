@@ -10,7 +10,7 @@ const fitsScale = (value: number, digits: number): boolean => {
   return Math.abs(value - Math.round(value * factor) / factor) < 1e-10;
 };
 
-const dbAmount = z.number().finite().positive().max(DECIMAL_MAX).refine(
+const dbAmount = z.number().finite().min(0.001).max(DECIMAL_MAX).refine(
   (value) => fitsScale(value, 3),
   "Допускается не более 3 знаков после запятой",
 );
@@ -73,8 +73,8 @@ const recipeStepSchema = z.object({
   description: z.string().trim().min(1).max(10_000),
   image: optionalText(2048),
   imageAlt: optionalText(1000),
-  durationMinutes: z.number().int().nonnegative().nullable().optional(),
-  ingredients: z.array(stepUsageSchema).optional(),
+  durationMinutes: z.number().int().nonnegative().max(2_147_483_647).nullable().optional(),
+  ingredients: z.array(stepUsageSchema).max(500).optional(),
 }).strict();
 
 export const recipeImportSchema = z.object({
@@ -82,14 +82,21 @@ export const recipeImportSchema = z.object({
   title: z.string().trim().min(2).max(200),
   summary: z.string().trim().min(1).max(10_000),
   cuisine: z.enum(CUISINES).nullable().optional(),
-  baseServings: z.number().int().positive(),
-  cookingTimeMinutes: z.number().int().nonnegative(),
+  baseServings: z.number().int().positive().max(2_147_483_647),
+  cookingTimeMinutes: z.number().int().nonnegative().max(2_147_483_647),
   image: optionalText(2048),
   imageAlt: optionalText(1000),
   videoUrl: optionalText(2048),
   ingredients: z.array(recipeIngredientSchema).min(1).max(500),
   steps: z.array(recipeStepSchema).min(1).max(500),
 }).strict().superRefine((recipe, context) => {
+  // PostgreSQL TEXT/VARCHAR не допускают нулевой символ.
+  const texts = [recipe.title, recipe.summary, recipe.image, recipe.imageAlt, recipe.videoUrl,
+    ...recipe.ingredients.map((item) => item.ingredientName),
+    ...recipe.steps.flatMap((step) => [step.description, step.image, step.imageAlt])];
+  if (texts.some((value) => value?.includes("\u0000"))) {
+    context.addIssue({ code: "custom", message: "Текст содержит недопустимый нулевой символ." });
+  }
   const byKey = new Map(recipe.ingredients.map((item) => [item.key, item]));
   const seenKeys = new Set<string>();
   const seenMeasurements = new Set<string>();
@@ -153,3 +160,25 @@ export type RecipeImportIngredient = RecipeImportInput["ingredients"][number];
 export function parseRecipeImport(data: unknown): RecipeImportInput {
   return recipeImportSchema.parse(data);
 }
+
+// Дополнительная граница доверия для публикации через веб-API.
+// Локальный seed/CLI остаются совместимыми. Загрузка файлов появится на этапе 11.
+export function validatePublicMedia(recipe: RecipeImportInput): void {
+  z.object({
+    image: publicImage,
+    videoUrl: publicVideo,
+    steps: z.array(z.object({ image: publicImage })),
+  }).parse(recipe);
+}
+
+const publicImage = z.string().regex(
+  /^\/images\/recipes\/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp|avif)$/i,
+  "Фото должно быть локальным изображением из /images/recipes/; загрузка файлов пока недоступна.",
+).nullable().optional();
+
+const publicVideo = z.string().refine((value) => {
+  try {
+    const url = new URL(value);
+    return value.startsWith("https://") && url.protocol === "https:" && !url.username && !url.password && !/\s/.test(value);
+  } catch { return false; }
+}, "Видео должно иметь корректный HTTPS-адрес.").nullable().optional();

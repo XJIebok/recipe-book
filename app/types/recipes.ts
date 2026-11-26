@@ -61,3 +61,5 @@ export type RecipeFilters = {
   cuisine?: CuisineCode;
   ingredientIds?: string[];
 };
+
+export type RecipeScope = "all" | "favorites" | "mine";

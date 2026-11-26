@@ -1,6 +1,6 @@
 # Recipe App: снимок исходного кода
 
-Создан: 2026-11-26 01:38
+Создан: 2026-11-26 23:08
 
 Включены исходники приложения, конфигурация, Prisma, миграции, seed и скрипты.
 Исключены .env-файлы, node_modules, .next, lock-файлы и бинарные данные.
@@ -38,27 +38,37 @@
 - `app/layout.tsx`
 - `app/lib/auth.ts`
 - `app/lib/current-user.ts`
+- `app/lib/ingredient-hierarchy.ts`
 - `app/lib/prisma.ts`
 - `app/lib/recipe-api.ts`
 - `app/lib/recipe-calculations.ts`
+- `app/lib/recipe-dictionaries.ts`
 - `app/lib/recipe-import/normalize.ts`
 - `app/lib/recipe-import/save-recipe.ts`
 - `app/lib/recipe-import/units.ts`
 - `app/lib/recipe-import/validation.ts`
+- `app/lib/recipe-search-params.ts`
 - `app/lib/recipes.ts`
 - `app/lib/validation.ts`
 - `app/page.tsx`
 - `app/providers/AuthProvider.tsx`
+- `app/recipes/Recipes.module.css`
 - `app/recipes/[id]/_components/RecipeDetails.module.css`
 - `app/recipes/[id]/_components/RecipeDetails.tsx`
 - `app/recipes/[id]/page.tsx`
+- `app/recipes/_components/RecipeFilters.tsx`
+- `app/recipes/_components/RecipeResults.tsx`
+- `app/recipes/_components/RetryResults.tsx`
 - `app/recipes/page.tsx`
 - `app/start/page.tsx`
 - `app/types/recipes.ts`
 - `app/ui/BurgerMenu/BurgerMenu.module.css`
 - `app/ui/BurgerMenu/BurgerMenu.tsx`
 - `app/ui/FeatureCard.tsx`
+- `app/ui/IngredientPicker/IngredientPicker.module.css`
+- `app/ui/IngredientPicker/IngredientPicker.tsx`
 - `app/validation/auth.ts`
+- `app/validation/recipe-filters.ts`
 - `eslint.config.mjs`
 - `md_merge_next_updated.py`
 - `next.config.ts`
@@ -936,6 +946,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/app/lib/current-user";
 import { getRecipeCards } from "@/app/lib/recipes";
+import { parseRecipeFilters, RecipeFilterError } from "@/app/validation/recipe-filters";
 
 export const runtime = "nodejs";
 
@@ -944,8 +955,9 @@ const headers = { "Cache-Control": "private, no-store" };
 
 export async function GET(request: Request) {
   try {
-    const scope = new URL(request.url).searchParams.get("scope") ?? "all";
-    if (scope !== "all" && scope !== "favorites") {
+    const params = new URL(request.url).searchParams;
+    const scope = params.get("scope") ?? "all";
+    if (params.getAll("scope").length > 1 || (scope !== "all" && scope !== "favorites")) {
       return NextResponse.json(
         { errors: ["Некорректный параметр scope."] },
         { status: 400, headers },
@@ -959,9 +971,13 @@ export async function GET(request: Request) {
         { status: 401, headers },
       );
     }
-    const recipes = await getRecipeCards(user?.id ?? null, scope);
+    const filters = parseRecipeFilters(params);
+    const recipes = await getRecipeCards(user?.id ?? null, scope, filters);
     return NextResponse.json({ recipes }, { headers });
-  } catch {
+  } catch (cause) {
+    if (cause instanceof RecipeFilterError) {
+      return NextResponse.json({ errors: [cause.message] }, { status: 400, headers });
+    }
     return NextResponse.json(
       { errors: ["Внутренняя ошибка сервера."] },
       { status: 500, headers },
@@ -1682,8 +1698,8 @@ export const ingredients: Ingredient[] = [
   { id: "raisin", name: "Изюм" },
   { id: "prune", name: "Чернослив" },
   { id: "dried-apricot", name: "Курага" },
-  { id: "lemon-zest", name: "Цедра лимона" },
-  { id: "orange-zest", name: "Цедра апельсина" },
+  { id: "lemon-zest", name: "Цедра лимона", parentId: "lemon" },
+  { id: "orange-zest", name: "Цедра апельсина", parentId: "orange" },
 
   // Мясо, птица и мясные продукты
   { id: "chicken", name: "Курица" },
@@ -4633,6 +4649,67 @@ export async function getCurrentUser() {
 }
 ```
 
+### ./app/lib/ingredient-hierarchy.ts
+
+```typescript
+import type { IngredientOptionDTO } from "../types/recipes";
+
+type HierarchyNode = Pick<IngredientOptionDTO, "id" | "parentId">;
+
+export function buildChildrenIndex(nodes: readonly HierarchyNode[]) {
+  const index = new Map<string, string[]>();
+  for (const { id, parentId } of nodes) {
+    if (parentId === null) continue;
+    const children = index.get(parentId) ?? [];
+    children.push(id);
+    index.set(parentId, children);
+  }
+  return index;
+}
+
+// Включаем сам ингредиент и всех потомков, но не предков и не соседей.
+export function collectDescendantIds(id: string, index: ReadonlyMap<string, readonly string[]>): string[] {
+  const visited = new Set<string>();
+  const pending = [id];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    for (const child of index.get(current) ?? []) pending.push(child);
+  }
+  return [...visited];
+}
+
+// Порядок для интерфейса: родители перед потомками, соседи по алфавиту.
+// Защита от циклов и обработка оставшихся узлов, если данные повреждены.
+export function flattenIngredientTree(nodes: readonly IngredientOptionDTO[]) {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const sorted = [...nodes].sort((a, b) => a.name.localeCompare(b.name, "ru") || a.id.localeCompare(b.id));
+  const index = buildChildrenIndex(sorted);
+  const visited = new Set<string>();
+  const rows: { ingredient: IngredientOptionDTO; depth: number; ancestors: string[]; hasChildren: boolean }[] = [];
+  function walk(root: IngredientOptionDTO) {
+    const stack = [{ ingredient: root, depth: 0, ancestors: [] as string[] }];
+    while (stack.length) {
+      const item = stack.pop()!;
+      if (visited.has(item.ingredient.id)) continue;
+      visited.add(item.ingredient.id);
+      const children = index.get(item.ingredient.id) ?? [];
+      rows.push({ ...item, hasChildren: children.length > 0 });
+      for (const id of [...children].reverse()) {
+        const ingredient = byId.get(id);
+        if (ingredient) stack.push({ ingredient, depth: item.depth + 1, ancestors: [...item.ancestors, item.ingredient.name] });
+      }
+    }
+  }
+  for (const node of sorted) {
+    if (node.parentId === null || !byId.has(node.parentId)) walk(node);
+  }
+  for (const node of sorted) walk(node);
+  return rows;
+}
+```
+
 ### ./app/lib/prisma.ts
 
 ```typescript
@@ -4658,7 +4735,8 @@ if (process.env.NODE_ENV !== "production") {
 
 ```typescript
 // Клиентские запросы к API рецептов и избранного.
-import type { RecipeCardDTO } from "../types/recipes";
+import { recipeFilterParams } from "./recipe-search-params";
+import type { RecipeCardDTO, RecipeFilters } from "../types/recipes";
 
 export class RecipeApiError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -4688,8 +4766,12 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
 export async function fetchRecipeCards(
   signal?: AbortSignal,
   scope: "all" | "favorites" = "all",
+  filters: RecipeFilters = {},
 ): Promise<RecipeCardDTO[]> {
-  const path = scope === "favorites" ? "/api/recipes?scope=favorites" : "/api/recipes";
+  const params = recipeFilterParams(filters);
+  if (scope === "favorites") params.set("scope", scope);
+  const query = params.toString();
+  const path = query ? `/api/recipes?${query}` : "/api/recipes";
   const data = await request(path, { signal });
   if (!data || typeof data !== "object" || !("recipes" in data) || !Array.isArray(data.recipes)) {
     throw new Error("Сервер вернул некорректный список рецептов.");
@@ -4790,6 +4872,27 @@ export function recalculateRecipe(
   }
   return { quantities: next, servings: nextServings };
 }
+```
+
+### ./app/lib/recipe-dictionaries.ts
+
+```typescript
+import { cache } from "react";
+import { Cuisine } from "@prisma/client";
+import { prisma } from "./prisma";
+import type { IngredientOptionDTO } from "../types/recipes";
+
+// React cache переиспользует результат в рамках серверного рендера,
+// а не сохраняет справочник между запросами. Seed здесь не используется.
+export const getIngredientOptions = cache(async (): Promise<IngredientOptionDTO[]> => {
+  return prisma.ingredient.findMany({
+    select: { id: true, name: true, parentId: true },
+    orderBy: { id: "asc" },
+  });
+});
+
+// Кухни — enum схемы, а не строки отдельной таблицы.
+export const cuisineOptions = Object.values(Cuisine);
 ```
 
 ### ./app/lib/recipe-import/normalize.ts
@@ -5270,16 +5373,58 @@ export function parseRecipeImport(data: unknown): RecipeImportInput {
 }
 ```
 
+### ./app/lib/recipe-search-params.ts
+
+```typescript
+import type { RecipeFilters } from "../types/recipes";
+
+export const MAX_FILTER_INGREDIENTS = 50;
+export const MAX_SEARCH_LENGTH = 200;
+
+export function recipeFilterParams(filters: RecipeFilters = {}): URLSearchParams {
+  const params = new URLSearchParams();
+  const q = filters.q?.trim();
+  if (q) params.set("q", q);
+  if (filters.cuisine) params.set("cuisine", filters.cuisine);
+  for (const id of [...new Set(filters.ingredientIds ?? [])].sort()) params.append("ingredient", id);
+  return params;
+}
+
+export function catalogHref(filters: RecipeFilters = {}): string {
+  const query = recipeFilterParams(filters).toString();
+  return query ? `/recipes?${query}` : "/recipes";
+}
+
+export function pageParams(values: Record<string, string | string[] | undefined>): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (typeof value === "string") params.append(key, value);
+    else if (Array.isArray(value)) for (const item of value) params.append(key, item);
+  }
+  return params;
+}
+
+// Prisma contains для PostgreSQL использует LIKE/ILIKE. Ищем текст буквально.
+export function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+```
+
 ### ./app/lib/recipes.ts
 
 ```typescript
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+import { getIngredientOptions } from "./recipe-dictionaries";
+import { buildChildrenIndex, collectDescendantIds } from "./ingredient-hierarchy";
+import { escapeLike } from "./recipe-search-params";
+import { RecipeFilterError } from "../validation/recipe-filters";
 import { NUMERIC_UNITS, QUALITATIVE_UNITS } from "./recipe-import/units";
 import type {
   RecipeCardDTO,
   RecipeDetailsDTO,
   RecipeIngredientDTO,
+  RecipeFilters,
 } from "../types/recipes";
 
 // Выбираем только необходимые поля. Email и passwordHash автора не нужны.
@@ -5397,6 +5542,7 @@ function toCardDTO(row: CardRow, favoriteIds: Set<number>): RecipeCardDTO {
 export async function getRecipeCards(
   userId: string | null = null,
   scope: "all" | "favorites" = "all",
+  filters: RecipeFilters = {},
 ): Promise<RecipeCardDTO[]> {
   // Даже при прямом вызове серверной функции не выдаём чужое избранное.
   if (scope === "favorites" && !userId) {
@@ -5406,6 +5552,24 @@ export async function getRecipeCards(
   const where: Prisma.RecipeWhereInput = scope === "favorites" && userId
     ? { favorites: { some: { userId } } }
     : {};
+
+  if (filters.q) where.title = { contains: escapeLike(filters.q), mode: "insensitive" };
+  if (filters.cuisine) where.cuisine = filters.cuisine;
+
+  if (filters.ingredientIds?.length) {
+    const dictionary = await getIngredientOptions();
+    const known = new Set(dictionary.map(({ id }) => id));
+    const index = buildChildrenIndex(dictionary);
+    const conditions: Prisma.RecipeWhereInput[] = [];
+    for (const id of new Set(filters.ingredientIds)) {
+      if (!known.has(id)) throw new RecipeFilterError("Выбранный ингредиент отсутствует в справочнике.");
+      conditions.push({
+        ingredients: { some: { measurement: { ingredientId: { in: collectDescendantIds(id, index) } } } },
+      });
+    }
+    // Каждому фильтру соответствует собственное EXISTS/some, а не общий OR.
+    where.AND = conditions;
+  }
 
   const rows = await prisma.recipe.findMany({
     where,
@@ -5660,6 +5824,82 @@ export function useAuth(): AuthContextValue {
   if (!context) throw new Error("useAuth должен использоваться внутри AuthProvider");
   return context;
 }
+```
+
+### ./app/recipes/Recipes.module.css
+
+```css
+.catalogLayout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 12px 24px; }
+.filterArea { grid-column: 1 / -1; min-width: 0; margin-top: 18px; }
+.resultsArea { grid-column: 1; min-width: 0; }
+.dialog:not([open]) { display: none; }
+.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.primaryButton { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; border: 1px solid #8b4a2f; border-radius: 8px; background: #8b4a2f; color: #fff; padding: 9px 14px; font: inherit; font-weight: 700; cursor: pointer; }
+.primaryButton:disabled, .primaryButton[aria-disabled="true"], .toolbar button[aria-disabled="true"] { opacity: .65; cursor: not-allowed; }
+.catalogLayout :is(button, input, select):focus-visible { outline: 2px solid #8b4a2f; outline-offset: 3px; }
+.applied { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.applied span { max-width: 100%; overflow-wrap: anywhere; padding: 4px 9px; font-size: .875rem; border: 1px solid #d8cfc5; background: #faf5ef; border-radius: 8px; }
+.resultCount { color: #66584c; font-size: .95rem; margin: 12px 0; }
+.resultsGrid { margin-top: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+.resultsGrid article { min-width: 0; overflow-wrap: anywhere; }
+.resultNotice { padding: 16px; background: #fffaf5; border: 1px solid #d8cfc5; border-radius: 12px; overflow-wrap: anywhere; }
+.resultNotice p { margin-top: 0; }
+.dialog { padding: 0; border: 1px solid #d8cfc5; background: #fffcf8; color: #2f2a25; width: min(440px, calc(100% - 20px)); max-width: 100%; height: min(720px, calc(100dvh - 20px)); max-height: calc(100dvh - 20px); margin: auto; inset: 0; border-radius: 14px; overflow: hidden; }
+.dialog::backdrop { background: rgb(30 24 20 / 55%); }
+.form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; min-width: 0; }
+.dialogHeader, .dialogFooter { padding: 12px 16px; background: #fffcf8; display: flex; align-items: center; gap: 10px; }
+.dialogHeader { justify-content: space-between; border-bottom: 1px solid #d8cfc5; }
+.dialogHeader h2 { font-size: 1.25rem; margin: 0; }
+.closeButton { display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px; border: 1px solid #d8cfc5; border-radius: 8px; background: white; color: #8b4a2f; font: inherit; font-size: 1.5rem; cursor: pointer; }
+.dialogBody { min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.field { display: grid; gap: 6px; min-width: 0; }
+.field label { font-weight: 700; }
+.field :is(input, select) { min-width: 0; width: 100%; min-height: 40px; font: inherit; color: inherit; border: 1px solid #a6988d; border-radius: 8px; padding: 8px 10px; background: white; }
+.dialogBody > * { flex-shrink: 0; }
+.dialogFooter { flex-wrap: wrap; border-top: 1px solid #d8cfc5; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+.dialogFooter button { flex: 1 1 140px; min-height: 42px; }
+@media (hover: hover) and (pointer: fine) { .primaryButton:hover:not(:disabled) { background: #713d29; } .closeButton:hover { background: #f0e3d9; } }
+@media (max-width: 600px) {
+  .dialog { inset: 0; margin: auto; width: calc(100% - 20px); height: min(720px, calc(100dvh - 20px)); max-height: calc(100dvh - 20px); border-radius: 14px; }
+  .dialogHeader, .dialogFooter, .dialogBody { padding-inline: 12px; }
+  .dialogFooter button { flex-basis: 100%; min-height: 44px; }
+  .closeButton { min-height: 44px; min-width: 44px; }
+  .field :is(input, select) { min-height: 44px; }
+}
+/* На очень низком viewport (например, с экранной клавиатурой)
+   не зажимаем содержимое между закреплёнными шапкой и кнопками. */
+@media (max-height: 360px) {
+  .dialog { overflow: auto; overscroll-behavior-y: contain; }
+  .form { display: flex; flex-direction: column; height: auto; min-height: 100%; }
+  .dialogBody { overflow: visible; }
+}
+
+/* ПК: фильтр занимает собственную колонку, не перекрывает каталог. */
+@media (min-width: 900px) {
+  .catalogPage { width: min(1200px, calc(100% - 32px)); }
+  .withFilters { grid-template-columns: minmax(0, 1fr) clamp(290px, 28vw, 340px); }
+  .toolbar { justify-content: flex-end; }
+  .dialog[open] {
+    grid-column: 2;
+    grid-row: 2;
+    position: static;
+    inset: auto;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    max-height: none;
+    margin: 0;
+    border-radius: 12px;
+    overflow: visible;
+    animation: panelIn 160ms ease-out;
+  }
+  .resultsArea { grid-row: 2; }
+  .form { display: flex; flex-direction: column; height: auto; min-height: 0; }
+  .dialogBody { overflow: visible; }
+  .dialogFooter button { flex-basis: 100%; }
+}
+@keyframes panelIn { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .dialog[open] { animation: none; } }
 ```
 
 ### ./app/recipes/[id]/_components/RecipeDetails.module.css
@@ -6573,48 +6813,312 @@ export default async function RecipePage({
 }
 ```
 
-### ./app/recipes/page.tsx
+### ./app/recipes/_components/RecipeFilters.tsx
+
+```tsx
+"use client";
+
+import { useEffect, useId, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { CUISINE_LABELS } from "../../data/cuisines";
+import type { CuisineCode } from "../../data/cuisines";
+import { catalogHref, MAX_FILTER_INGREDIENTS, MAX_SEARCH_LENGTH } from "../../lib/recipe-search-params";
+import type { IngredientOptionDTO, RecipeFilters as Filters } from "../../types/recipes";
+import IngredientPicker from "../../ui/IngredientPicker/IngredientPicker";
+import styles from "../Recipes.module.css";
+
+type Props = {
+  applied: Filters;
+  ingredients: IngredientOptionDTO[];
+  cuisines: CuisineCode[];
+  dictionaryError: boolean;
+  invalidQuery: boolean;
+  children: ReactNode;
+};
+
+const DESKTOP_QUERY = "(min-width: 900px)";
+
+function subscribeDesktop(onChange: () => void) {
+  const media = window.matchMedia(DESKTOP_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function getDesktopSnapshot() { return window.matchMedia(DESKTOP_QUERY).matches; }
+function getServerSnapshot() { return false; }
+
+export default function RecipeFilters({ applied, ingredients, cuisines, dictionaryError, invalidQuery, children }: Props) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [open, setOpen] = useState(false);
+  const desktop = useSyncExternalStore(subscribeDesktop, getDesktopSnapshot, getServerSnapshot);
+  const appliedHref = catalogHref(applied);
+  const [draftState, setDraftState] = useState({ source: appliedHref, filters: applied });
+  const draft = draftState.source === appliedHref ? draftState.filters : applied;
+  // Не восстанавливаем старый черновик при возврате к прежнему URL.
+  if (draftState.source !== appliedHref) setDraftState({ source: appliedHref, filters: applied });
+
+  function setDraft(next: Filters | ((old: Filters) => Filters)) {
+    setDraftState((old) => ({
+      source: appliedHref,
+      filters: typeof next === "function" ? next(old.source === appliedHref ? old.filters : applied) : next,
+    }));
+  }
+  const [pickerVersion, setPickerVersion] = useState(0);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const backdropDown = useRef(false);
+  const dialogId = useId();
+  const titleId = useId();
+  const nameId = useId();
+  const cuisineId = useId();
+  const names = new Map(ingredients.map(({ id, name }) => [id, name]));
+  const count = Number(Boolean(applied.q)) + Number(Boolean(applied.cuisine)) + (applied.ingredientIds?.length ?? 0);
+
+  // Один диалог: обычная колонка на ПК, модальный top layer на узком экране.
+  // При смене ширины cleanup закрывает прежний режим и восстанавливает прокрутку.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    const previousOverflow = document.body.style.overflow;
+    if (desktop) {
+      dialog.show();
+    } else {
+      dialog.showModal();
+      document.body.style.overflow = "hidden";
+    }
+    closeRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (dialog.open) dialog.close();
+      if (!desktop) document.body.style.overflow = previousOverflow;
+    };
+  }, [open, desktop]);
+
+  function togglePanel() {
+    if (open) { closePanel(); return; }
+    if (pending) return;
+    setDraft(applied);
+    backdropDown.current = false;
+    setPickerVersion((value) => value + 1);
+    setOpen(true);
+  }
+
+  function closePanel() {
+    dialogRef.current?.close();
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+  }
+
+  function navigate(filters: Filters) {
+    const href = catalogHref(filters);
+    startTransition(() => {
+      if (!invalidQuery && href === catalogHref(applied)) router.refresh();
+      else router.push(href, { scroll: false });
+    });
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    if (!desktop) closePanel();
+    navigate(draft);
+  }
+
+  function clearDraft() {
+    setDraft({});
+    setPickerVersion((value) => value + 1);
+  }
+
+  return (
+    <div className={`${styles.catalogLayout} ${open ? styles.withFilters : ""}`}>
+      <div className={styles.filterArea}>
+        <div className={styles.toolbar}>
+          <button ref={triggerRef} type="button" className={styles.primaryButton} aria-haspopup="dialog"
+            aria-controls={dialogId} aria-expanded={open} aria-disabled={pending && !open} onClick={togglePanel}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M3 5h18M6 12h12M10 19h4" strokeLinecap="round" /></svg>
+            Фильтры{count ? ` (${count})` : ""}
+          </button>
+          {(count > 0 || invalidQuery) ? <button type="button" className="secondary-button" aria-disabled={pending}
+            onClick={(event) => {
+              if (pending) return;
+              if (document.activeElement === event.currentTarget) triggerRef.current?.focus();
+              setDraft({});
+              setPickerVersion((value) => value + 1);
+              navigate({});
+            }}>Сбросить фильтры</button> : null}
+          {pending ? <span role="status">Выполняется поиск…</span> : null}
+        </div>
+        {count > 0 ? <div className={styles.applied} aria-label="Применённые фильтры">
+          {applied.q ? <span>Название: {applied.q}</span> : null}
+          {applied.cuisine ? <span>{CUISINE_LABELS[applied.cuisine]}</span> : null}
+          {applied.ingredientIds?.map((id) => <span key={id}>{names.get(id) ?? id}</span>)}
+        </div> : null}
+      </div>
+      <dialog ref={dialogRef} id={dialogId} aria-labelledby={titleId} className={styles.dialog}
+        onCancel={(event) => { event.preventDefault(); closePanel(); }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            closePanel();
+          }
+        }}
+        onPointerDown={(event) => { backdropDown.current = event.target === event.currentTarget; }}
+        onClick={(event) => { if (!desktop && backdropDown.current && event.target === event.currentTarget) closePanel(); backdropDown.current = false; }}>
+        <form className={styles.form} onSubmit={submit}>
+          <div className={styles.dialogHeader}>
+            <h2 id={titleId}>Поиск и фильтры</h2>
+            <button ref={closeRef} type="button" className={styles.closeButton} aria-label="Закрыть фильтры" onClick={closePanel}>×</button>
+          </div>
+          <div className={styles.dialogBody}>
+            <div className={styles.field}>
+              <label htmlFor={nameId}>Название блюда</label>
+              <input id={nameId} type="search" maxLength={MAX_SEARCH_LENGTH} value={draft.q ?? ""} placeholder="Например, суп"
+                onChange={(event) => setDraft((old) => ({ ...old, q: event.target.value }))} />
+            </div>
+            <div className={styles.field}>
+              <label htmlFor={cuisineId}>Кухня</label>
+              <select id={cuisineId} value={draft.cuisine ?? ""}
+                onChange={(event) => setDraft((old) => ({ ...old, cuisine: cuisines.find((code) => code === event.target.value) }))}>
+                <option value="">Все кухни</option>
+                {cuisines.map((code) => <option key={code} value={code}>{CUISINE_LABELS[code]}</option>)}
+              </select>
+            </div>
+            {dictionaryError ? <div>
+              <p role="alert">Не удалось загрузить справочник ингредиентов. Поиск по названию и кухне доступен.</p>
+              <button type="button" className="secondary-button" onClick={() => startTransition(() => router.refresh())} disabled={pending}>Повторить загрузку</button>
+              {!!draft.ingredientIds?.length && <button type="button" className="secondary-button" onClick={() => setDraft((old) => ({ ...old, ingredientIds: [] }))}>Убрать выбранные ингредиенты</button>}
+            </div> : <IngredientPicker key={`${appliedHref}:${pickerVersion}`} options={ingredients} value={draft.ingredientIds ?? []}
+              onChange={(ingredientIds) => setDraft((old) => ({ ...old, ingredientIds }))} maxSelected={MAX_FILTER_INGREDIENTS} />}
+          </div>
+          <div className={styles.dialogFooter}>
+            <button type="submit" className={styles.primaryButton} aria-disabled={pending}>Найти рецепты</button>
+            <button type="button" className="secondary-button" onClick={clearDraft}>Очистить поля</button>
+          </div>
+        </form>
+      </dialog>
+      <div className={styles.resultsArea}>{children}</div>
+    </div>
+  );
+}
+```
+
+### ./app/recipes/_components/RecipeResults.tsx
 
 ```tsx
 import Link from "next/link";
-import { CUISINE_LABELS } from "../data/cuisines";
-import { getRecipeCards } from "../lib/recipes";
+import { CUISINE_LABELS } from "../../data/cuisines";
+import { getRecipeCards } from "../../lib/recipes";
+import { RecipeFilterError } from "../../validation/recipe-filters";
+import type { RecipeCardDTO, RecipeFilters } from "../../types/recipes";
+import RetryResults from "./RetryResults";
+import styles from "../Recipes.module.css";
 
-// Читаем актуальный каталог при серверном рендеринге, а не при build.
-export const dynamic = "force-dynamic";
-
-export default async function RecipesPage() {
-  const recipes = await getRecipeCards();
+export default async function RecipeResults({ filters }: { filters: RecipeFilters }) {
+  let recipes: RecipeCardDTO[];
+  try {
+    recipes = await getRecipeCards(null, "all", filters);
+  } catch (cause) {
+    if (cause instanceof RecipeFilterError) return <div className={styles.resultNotice}>
+      <p role="alert">{cause.message}</p><Link className="main-link" href="/recipes">Сбросить фильтры</Link>
+    </div>;
+    return <div className={styles.resultNotice}>
+      <p role="alert">Не удалось загрузить рецепты.</p><RetryResults />
+    </div>;
+  }
+  const filtered = Boolean(filters.q || filters.cuisine || filters.ingredientIds?.length);
   return (
-    <main>
-      <h1>Каталог рецептов</h1>
-
-      <p>
-        Выберите рецепт, чтобы посмотреть подробную информацию о нём.
-      </p>
-
-      {recipes.length === 0 ? <p>Рецептов пока нет.</p> : null}
-
-      <div className="card-grid">
+    <div>
+      <p role="status" className={styles.resultCount}>Найдено рецептов: {recipes.length}</p>
+      {recipes.length === 0 ? <div className={styles.resultNotice}>
+        <p>{filtered ? "По заданным фильтрам ничего не найдено. Попробуйте изменить условия поиска." : "Рецептов пока нет."}</p>
+        {filtered ? <Link className="main-link" href="/recipes">Сбросить фильтры</Link> : null}
+      </div> : <div className={`card-grid ${styles.resultsGrid}`}>
         {recipes.map((recipe) => (
           <article className="card" key={recipe.id}>
             <h2>{recipe.title}</h2>
-
             <p>{recipe.summary}</p>
-
-            <p>
-              <strong>Кухня:</strong> {recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Не указана"}
-            </p>
-
-            <p>
-              <strong>Время приготовления:</strong>{" "}
-              {recipe.cookingTimeMinutes} мин.
-            </p>
-
+            <p><strong>Кухня:</strong> {recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Не указана"}</p>
+            <p><strong>Время приготовления:</strong> {recipe.cookingTimeMinutes} мин.</p>
             <Link href={`/recipes/${recipe.slug}`}>Открыть рецепт</Link>
           </article>
         ))}
-      </div>
+      </div>}
+    </div>
+  );
+}
+```
+
+### ./app/recipes/_components/RetryResults.tsx
+
+```tsx
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useTransition } from "react";
+
+export default function RetryResults() {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  return <button type="button" className="secondary-button" disabled={pending}
+    onClick={() => startTransition(() => router.refresh())}>{pending ? "Загрузка…" : "Повторить попытку"}</button>;
+}
+```
+
+### ./app/recipes/page.tsx
+
+```tsx
+import { Suspense } from "react";
+import Link from "next/link";
+import { cuisineOptions, getIngredientOptions } from "../lib/recipe-dictionaries";
+import { catalogHref, pageParams } from "../lib/recipe-search-params";
+import { parseRecipeFilters, RecipeFilterError } from "../validation/recipe-filters";
+import type { IngredientOptionDTO, RecipeFilters as Filters } from "../types/recipes";
+import RecipeFilters from "./_components/RecipeFilters";
+import RecipeResults from "./_components/RecipeResults";
+import styles from "./Recipes.module.css";
+
+export const dynamic = "force-dynamic";
+
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+async function CatalogContent({ searchParams }: Props) {
+  let applied: Filters = {};
+  let invalidMessage = "";
+  try {
+    applied = parseRecipeFilters(pageParams(await searchParams));
+  } catch (cause) {
+    if (!(cause instanceof RecipeFilterError)) throw cause;
+    invalidMessage = cause.message;
+  }
+  let ingredients: IngredientOptionDTO[] = [];
+  let dictionaryError = false;
+  try {
+    ingredients = await getIngredientOptions();
+  } catch {
+    dictionaryError = true;
+  }
+  return (
+    <RecipeFilters applied={applied} ingredients={ingredients} cuisines={cuisineOptions}
+      dictionaryError={dictionaryError} invalidQuery={Boolean(invalidMessage)}>
+      {invalidMessage ? <div className={styles.resultNotice}>
+        <p role="alert">{invalidMessage}</p><Link className="main-link" href="/recipes">Сбросить фильтры</Link>
+      </div> : <Suspense key={catalogHref(applied)} fallback={<p role="status">Загрузка рецептов…</p>}>
+        <RecipeResults filters={applied} />
+      </Suspense>}
+    </RecipeFilters>
+  );
+}
+
+export default function RecipesPage({ searchParams }: Props) {
+  return (
+    <main className={styles.catalogPage}>
+      <h1>Каталог рецептов</h1>
+      <p>Выберите рецепт, чтобы посмотреть подробную информацию о нём, или воспользуйтесь фильтрами.</p>
+      <Suspense fallback={<p role="status">Загрузка каталога…</p>}>
+        <CatalogContent searchParams={searchParams} />
+      </Suspense>
     </main>
   );
 }
@@ -6730,6 +7234,18 @@ export type RecipeDetailsDTO = RecipeCardDTO & {
   videoUrl: string | null;
   ingredients: RecipeIngredientDTO[];
   steps: RecipeStepDTO[];
+};
+
+export type IngredientOptionDTO = {
+  id: string;
+  name: string;
+  parentId: string | null;
+};
+
+export type RecipeFilters = {
+  q?: string;
+  cuisine?: CuisineCode;
+  ingredientIds?: string[];
 };
 ```
 
@@ -7358,6 +7874,105 @@ export default function FeatureCard({
 }
 ```
 
+### ./app/ui/IngredientPicker/IngredientPicker.module.css
+
+```css
+.picker { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+.picker legend { font-weight: 700; padding: 0; }
+.picker > label { font-size: .9rem; }
+.picker > input { width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; font: inherit; color: inherit; border: 1px solid #a6988d; border-radius: 8px; background: white; }
+.picker :is(input, button):focus-visible { outline: 2px solid #8b4a2f; outline-offset: 2px; }
+.hint { color: #66584c; font-size: .875rem; margin: 0; line-height: 1.4; }
+.selected { display: flex; flex-wrap: wrap; gap: 6px; }
+.selected:empty { display: none; }
+.chip { max-width: 100%; overflow-wrap: anywhere; background: #f0e3d9; border: 1px solid #b89680; border-radius: 8px; color: #713d29; padding: 5px 9px; min-height: 32px; font: inherit; font-size: .875rem; cursor: pointer; text-align: start; }
+.list { max-height: 15rem; overflow: auto; overscroll-behavior-y: auto; border: 1px solid #d8cfc5; border-radius: 8px; background: white; padding: 4px; }
+.option { display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-height: 36px; border-radius: 5px; cursor: pointer; }
+.option:focus-within { background: #f5eae1; }
+.option:has(input:disabled) { cursor: not-allowed; color: #766d64; }
+.option input { margin: 0; inline-size: 18px; block-size: 18px; flex: 0 0 auto; accent-color: #8b4a2f; }
+.optionText { min-width: 0; overflow-wrap: anywhere; }
+.optionText small { display: block; color: #66584c; font-size: .75rem; }
+@media (hover: hover) and (pointer: fine) { .option:hover { background: #faf5ef; } .chip:hover { background: #e7d1c0; } }
+@media (max-width: 600px) { .list { max-height: 12rem; } .option { min-height: 44px; } .chip { min-height: 40px; } }
+```
+
+### ./app/ui/IngredientPicker/IngredientPicker.tsx
+
+```tsx
+"use client";
+
+import { useId, useMemo, useState } from "react";
+import { flattenIngredientTree } from "../../lib/ingredient-hierarchy";
+import type { IngredientOptionDTO } from "../../types/recipes";
+import styles from "./IngredientPicker.module.css";
+
+type Props = {
+  options: IngredientOptionDTO[];
+  value: string[];
+  onChange: (value: string[]) => void;
+  maxSelected: number;
+};
+
+export default function IngredientPicker({ options, value, onChange, maxSelected }: Props) {
+  const searchId = useId();
+  const hintId = useId();
+  const [query, setQuery] = useState("");
+  const rows = useMemo(() => flattenIngredientTree(options), [options]);
+  const names = useMemo(() => new Map(options.map((item) => [item.id, item.name])), [options]);
+  const selected = new Set(value);
+  const normalized = query.trim().toLocaleLowerCase("ru");
+  const visible = rows.filter(({ ingredient }) => ingredient.name.toLocaleLowerCase("ru").includes(normalized));
+
+  function toggle(id: string) {
+    if (selected.has(id)) onChange(value.filter((item) => item !== id));
+    else if (value.length < maxSelected) onChange([...value, id]);
+  }
+
+  return (
+    <fieldset className={styles.picker}>
+      <legend>Ингредиенты</legend>
+      <p id={hintId} className={styles.hint}>Нужны все выбранные продукты. Для общей категории учитываются её разновидности.</p>
+      <div className={styles.selected}>
+        {value.map((id) => (
+          <button key={id} type="button" className={styles.chip} aria-label={`Убрать ${names.get(id) ?? id}`}
+            onClick={(event) => {
+              // Переносим фокус до удаления выбранной метки.
+              if (document.activeElement === event.currentTarget) document.getElementById(searchId)?.focus();
+              toggle(id);
+            }}>
+            {names.get(id) ?? id} <span aria-hidden="true">×</span>
+          </button>
+        ))}
+      </div>
+      <label htmlFor={searchId}>Найти ингредиент</label>
+      <input id={searchId} type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault(); }}
+        placeholder="Например, курица" aria-describedby={hintId} />
+      <p className={styles.hint} role="status">Выбрано: {value.length} из {maxSelected}. В списке: {visible.length}.</p>
+      {value.length >= maxSelected ? <p className={styles.hint}>Уберите один ингредиент, чтобы добавить другой.</p> : null}
+      {visible.length ? (
+        <div className={styles.list}>
+          {visible.map(({ ingredient, depth, ancestors, hasChildren }) => (
+            <label key={ingredient.id} className={styles.option}
+              style={{ paddingInlineStart: `${0.5 + Math.min(normalized ? 0 : depth, 4) * 0.65}rem` }}>
+              <input type="checkbox" checked={selected.has(ingredient.id)}
+                disabled={!selected.has(ingredient.id) && value.length >= maxSelected}
+                onChange={() => toggle(ingredient.id)} />
+              <span className={styles.optionText}>
+                {ingredient.name}
+                {hasChildren ? <small>Включая разновидности</small> : null}
+                {normalized && ancestors.length ? <small>{ancestors.join(" › ")}</small> : null}
+              </span>
+            </label>
+          ))}
+        </div>
+      ) : <p className={styles.hint}>{options.length ? "Ингредиенты не найдены." : "Справочник пока пуст."}</p>}
+    </fieldset>
+  );
+}
+```
+
 ### ./app/validation/auth.ts
 
 ```typescript
@@ -7421,6 +8036,52 @@ export function validatePasswordConfirmation(
 // При входе пароль проверяет сервер, а не правила регистрации.
 export function validateLoginPassword(password: string): string | null {
   return password ? null : "Введите пароль.";
+}
+```
+
+### ./app/validation/recipe-filters.ts
+
+```typescript
+import { z } from "zod";
+import { Cuisine } from "@prisma/client";
+import type { RecipeFilters } from "../types/recipes";
+import { MAX_FILTER_INGREDIENTS, MAX_SEARCH_LENGTH } from "../lib/recipe-search-params";
+
+export class RecipeFilterError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RecipeFilterError";
+  }
+}
+
+const schema = z.object({
+  q: z.string().trim().max(MAX_SEARCH_LENGTH, "Слишком длинное название.")
+    .refine((value) => !value.includes("\0"), "Недопустимый символ в названии.").optional(),
+  cuisine: z.enum(Cuisine, { error: "Некорректная категория кухни." }).optional(),
+  ingredientIds: z.array(z.string().min(1).max(100).refine(
+    (id) => id.trim().length > 0 && !id.includes("\0"),
+    "Некорректный идентификатор ингредиента.",
+  )).max(MAX_FILTER_INGREDIENTS, `Можно выбрать не более ${MAX_FILTER_INGREDIENTS} ингредиентов.`),
+});
+
+function single(params: URLSearchParams, name: string): string | undefined {
+  const values = params.getAll(name);
+  if (values.length > 1) throw new RecipeFilterError(`Параметр ${name} не должен повторяться.`);
+  return values[0];
+}
+
+export function parseRecipeFilters(params: URLSearchParams): RecipeFilters {
+  const result = schema.safeParse({
+    q: single(params, "q"),
+    cuisine: single(params, "cuisine"),
+    ingredientIds: params.getAll("ingredient"),
+  });
+  if (!result.success) throw new RecipeFilterError(result.error.issues[0]?.message ?? "Некорректные фильтры.");
+  return {
+    q: result.data.q || undefined,
+    cuisine: result.data.cuisine,
+    ingredientIds: [...new Set(result.data.ingredientIds)].sort(),
+  };
 }
 ```
 

@@ -10,6 +10,7 @@ import type {
   RecipeDetailsDTO,
   RecipeIngredientDTO,
   RecipeFilters,
+  RecipeScope,
 } from "../types/recipes";
 
 // Выбираем только необходимые поля. Email и passwordHash автора не нужны.
@@ -126,17 +127,17 @@ function toCardDTO(row: CardRow, favoriteIds: Set<number>): RecipeCardDTO {
 // userId передаётся только серверным кодом после проверки сессии.
 export async function getRecipeCards(
   userId: string | null = null,
-  scope: "all" | "favorites" = "all",
+  scope: RecipeScope = "all",
   filters: RecipeFilters = {},
 ): Promise<RecipeCardDTO[]> {
-  // Даже при прямом вызове серверной функции не выдаём чужое избранное.
-  if (scope === "favorites" && !userId) {
-    throw new Error("Для получения избранного необходима авторизация.");
+  // Даже при прямом вызове серверной функции защищаем персональные списки.
+  if (scope !== "all" && !userId) {
+    throw new Error("Для получения персональных рецептов необходима авторизация.");
   }
 
   const where: Prisma.RecipeWhereInput = scope === "favorites" && userId
     ? { favorites: { some: { userId } } }
-    : {};
+    : scope === "mine" && userId ? { authorId: userId } : {};
 
   if (filters.q) where.title = { contains: escapeLike(filters.q), mode: "insensitive" };
   if (filters.cuisine) where.cuisine = filters.cuisine;

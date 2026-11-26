@@ -3,15 +3,35 @@ import { Prisma, type Cuisine } from "@prisma/client";
 import { prisma } from "../prisma";
 import {
   parseRecipeImport,
+  validatePublicMedia,
   type RecipeImportIngredient,
   type RecipeImportInput,
 } from "./validation";
 
 // Используется только сервером и локальными scripts, НЕ клиентским React-кодом.
-// Для будущего публичного API необходима отдельная проверка сессии и прав.
+// Публичный API передаёт только подтверждённый серверной сессией authorId.
 export type SaveRecipeOptions =
-  | { mode?: "create"; allowCreateIngredients?: boolean }
+  | { mode?: "create"; authorId?: string; allowCreateIngredients?: boolean }
+  | { mode: "update-owned"; slug: string; authorId: string; allowCreateIngredients?: false }
   | { mode: "replace-seeded"; seedSlug: string; allowCreateIngredients?: boolean };
+
+export class RecipeWriteError extends Error {
+  constructor(public readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 415, message: string) {
+    super(message);
+    this.name = "RecipeWriteError";
+  }
+}
+
+export function isRecipeSlug(slug: string): boolean {
+  return slug.length <= 100 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug);
+}
+
+// Вызывается только после условной записи/удаления, не вместо неё.
+async function missingOrForbidden(tx: Prisma.TransactionClient, slug: string): Promise<never> {
+  const recipe = await tx.recipe.findUnique({ where: { slug }, select: { id: true } });
+  if (!recipe) throw new RecipeWriteError(404, "Рецепт не найден.");
+  throw new RecipeWriteError(403, "Изменять или удалять можно только свои рецепты.");
+}
 
 function normalizedQuantity(ingredient: RecipeImportIngredient): {
   unitCode: string;
@@ -79,7 +99,8 @@ async function getOrCreateMeasurement(
  * Атомарное создание рецепта из проверенного JSON-представления.
  * Режим replace-seeded разрешён ТОЛЬКО для собственных рецептов seed:
  * сохраняет ID Recipe и избранное, но полностью пересоздаёт шаги/состав.
- * Для пользовательского импорта используется mode=create (по умолчанию).
+ * Для пользовательской публикации используем create с authorId из сессии.
+ * update-owned проверяет владельца непосредственно в условии UPDATE.
  */
 export async function saveRecipe(
   rawInput: unknown,
@@ -87,107 +108,151 @@ export async function saveRecipe(
 ): Promise<{ id: number; slug: string }> {
   const input: RecipeImportInput = parseRecipeImport(rawInput);
   const isSeed = options.mode === "replace-seeded";
-  const slug = isSeed ? options.seedSlug : `recipe-${randomUUID()}`;
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 100) {
-    throw new Error(`Некорректный slug: ${slug}`);
-  }
+  const isUpdate = options.mode === "update-owned";
+  const authorId = options.mode === "replace-seeded" ? null : options.authorId ?? null;
+  // Создание ингредиентов разрешено лишь доверенному локальному импорту.
+  const canCreateIngredients = !authorId && !isUpdate && options.allowCreateIngredients;
+  if (authorId) validatePublicMedia(input);
 
-  return prisma.$transaction(async (tx) => {
-    const requiredUnits = new Set(input.ingredients.map((item) => normalizedQuantity(item).unitCode));
-    for (const code of requiredUnits) {
-      const existingUnit = await tx.measurementUnit.findUnique({ where: { code } });
-      if (!existingUnit) {
-        throw new Error(`Единица ${code} отсутствует в MeasurementUnit. Сначала запустите seed справочников.`);
-      }
-    }
+  async function persist(slug: string) {
+    if (!isRecipeSlug(slug)) throw new RecipeWriteError(400, "Некорректный идентификатор рецепта.");
+    return prisma.$transaction(async (tx) => {
+      const recipeData = {
+        title: input.title,
+        summary: input.summary,
+        cuisine: (input.cuisine ?? null) as Cuisine | null,
+        baseServings: input.baseServings,
+        cookingTimeMinutes: input.cookingTimeMinutes,
+        image: input.image ?? null,
+        imageAlt: input.imageAlt ?? null,
+        videoUrl: input.videoUrl ?? null,
+      };
 
-    for (const item of input.ingredients) {
-      const found = await tx.ingredient.findUnique({ where: { id: item.ingredientId } });
-      if (!found) {
-        if (!options.allowCreateIngredients || !item.ingredientName) {
-          throw new Error(
-            `Ингредиент ${item.ingredientId} не найден. ` +
-            "Сопоставьте его со справочником или разрешите создание нового с ingredientName.",
-          );
-        }
-        // Не обновляем уже существующее название данными из внешнего JSON.
-        await tx.ingredient.upsert({
-          where: { id: item.ingredientId },
-          update: {},
-          create: { id: item.ingredientId, name: item.ingredientName },
+      // UPDATE блокирует строку до конца транзакции и атомарно проверяет автора.
+      // Параллельное редактирование/удаление того же рецепта не разорвёт состав.
+      let recipe: { id: number; slug: string };
+      if (options.mode === "update-owned") {
+        const result = await tx.recipe.updateMany({
+          where: { slug, authorId: options.authorId },
+          data: recipeData,
         });
-      }
-    }
-
-    const recipeData = {
-      title: input.title,
-      summary: input.summary,
-      cuisine: (input.cuisine ?? null) as Cuisine | null,
-      baseServings: input.baseServings,
-      cookingTimeMinutes: input.cookingTimeMinutes,
-      image: input.image ?? null,
-      imageAlt: input.imageAlt ?? null,
-      videoUrl: input.videoUrl ?? null,
-    };
-
-    const recipe = isSeed
-      ? await tx.recipe.upsert({
-          where: { slug },
+        if (result.count === 0) await missingOrForbidden(tx, slug);
+        recipe = await tx.recipe.findUniqueOrThrow({ where: { slug }, select: { id: true, slug: true } });
+      } else if (isSeed) {
+        // Seed не имеет права заменять пользовательскую запись.
+        recipe = await tx.recipe.upsert({
+          where: { slug, authorId: null },
           create: { slug, ...recipeData },
           update: recipeData,
-        })
-      : await tx.recipe.create({ data: { slug, ...recipeData } });
-
-    if (isSeed) {
-      // Записи FavoriteRecipe не трогаем, а Recipe.id сохраняется.
-      // При удалении шагов связанные StepIngredientUsage удаляются CASCADE.
-      await tx.recipeStep.deleteMany({ where: { recipeId: recipe.id } });
-      await tx.recipeIngredient.deleteMany({ where: { recipeId: recipe.id } });
-    }
-
-    const ingredientIds = new Map<string, number>();
-    for (const item of input.ingredients) {
-      const normalized = normalizedQuantity(item);
-      const measurementId = await getOrCreateMeasurement(
-        tx, item.ingredientId, normalized.unitCode,
-        normalized.amount, normalized.maxAmount,
-      );
-      const association = await tx.recipeIngredient.create({
-        data: { recipeId: recipe.id, measurementId },
-        select: { id: true },
-      });
-      ingredientIds.set(item.key, association.id);
-    }
-
-    for (const [index, step] of input.steps.entries()) {
-      const createdStep = await tx.recipeStep.create({
-        data: {
-          recipeId: recipe.id,
-          position: index + 1,
-          description: step.description,
-          image: step.image ?? null,
-          imageAlt: step.imageAlt ?? null,
-          durationMinutes: step.durationMinutes ?? null,
-        },
-        select: { id: true },
-      });
-
-      for (const usage of step.ingredients ?? []) {
-        const recipeIngredientId = ingredientIds.get(usage.ingredientKey);
-        if (recipeIngredientId === undefined) {
-          // Подстраховка: schema уже проверяет этот случай до транзакции.
-          throw new Error(`Не найден ingredientKey: ${usage.ingredientKey}`);
-        }
-        await tx.stepIngredientUsage.create({
-          data: {
-            recipeId: recipe.id,
-            stepId: createdStep.id,
-            recipeIngredientId,
-            fraction: usage.fraction == null ? null : usage.fraction.toFixed(6),
-          },
+          select: { id: true, slug: true },
+        });
+      } else {
+        recipe = await tx.recipe.create({
+          data: { slug, ...recipeData, authorId },
+          select: { id: true, slug: true },
         });
       }
+
+      const requiredUnits = new Set(input.ingredients.map((item) => normalizedQuantity(item).unitCode));
+      for (const code of requiredUnits) {
+        const existingUnit = await tx.measurementUnit.findUnique({ where: { code } });
+        if (!existingUnit) {
+          throw new Error(`Единица ${code} отсутствует в MeasurementUnit. Сначала запустите seed справочников.`);
+        }
+      }
+
+      for (const item of input.ingredients) {
+        const found = await tx.ingredient.findUnique({ where: { id: item.ingredientId } });
+        if (!found) {
+          if (!canCreateIngredients || !item.ingredientName) {
+            throw new RecipeWriteError(400, `Ингредиент ${item.ingredientId} отсутствует в справочнике.`);
+          }
+          // Не обновляем уже существующее название данными из внешнего JSON.
+          await tx.ingredient.upsert({
+            where: { id: item.ingredientId },
+            update: {},
+            create: { id: item.ingredientId, name: item.ingredientName },
+          });
+        }
+      }
+
+      if (isSeed || isUpdate) {
+        // Записи FavoriteRecipe не трогаем, а Recipe.id сохраняется.
+        // При удалении шагов связанные StepIngredientUsage удаляются CASCADE.
+        await tx.recipeStep.deleteMany({ where: { recipeId: recipe.id } });
+        await tx.recipeIngredient.deleteMany({ where: { recipeId: recipe.id } });
+      }
+
+      const ingredientIds = new Map<string, number>();
+      for (const item of input.ingredients) {
+        const normalized = normalizedQuantity(item);
+        const measurementId = await getOrCreateMeasurement(
+          tx, item.ingredientId, normalized.unitCode,
+          normalized.amount, normalized.maxAmount,
+        );
+        const association = await tx.recipeIngredient.create({
+          data: { recipeId: recipe.id, measurementId },
+          select: { id: true },
+        });
+        ingredientIds.set(item.key, association.id);
+      }
+
+      for (const [index, step] of input.steps.entries()) {
+        const createdStep = await tx.recipeStep.create({
+          data: {
+            recipeId: recipe.id,
+            position: index + 1,
+            description: step.description,
+            image: step.image ?? null,
+            imageAlt: step.imageAlt ?? null,
+            durationMinutes: step.durationMinutes ?? null,
+          },
+          select: { id: true },
+        });
+
+        for (const usage of step.ingredients ?? []) {
+          const recipeIngredientId = ingredientIds.get(usage.ingredientKey);
+          if (recipeIngredientId === undefined) {
+            // Подстраховка: schema уже проверяет этот случай до транзакции.
+            throw new Error(`Не найден ingredientKey: ${usage.ingredientKey}`);
+          }
+          await tx.stepIngredientUsage.create({
+            data: {
+              recipeId: recipe.id,
+              stepId: createdStep.id,
+              recipeIngredientId,
+              fraction: usage.fraction == null ? null : usage.fraction.toFixed(6),
+            },
+          });
+        }
+      }
+      return { id: recipe.id, slug: recipe.slug };
+    }, { timeout: 20_000 });
+  }
+
+  if (options.mode === "replace-seeded") return persist(options.seedSlug);
+  if (options.mode === "update-owned") return persist(options.slug);
+
+  // При коллизии повторяем ВСЮ транзакцию с новым slug, а не запрос внутри неё.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await persist(`recipe-${randomUUID()}`);
+    } catch (cause) {
+      const target = cause instanceof Prisma.PrismaClientKnownRequestError
+        ? cause.meta?.target : undefined;
+      if (!(cause instanceof Prisma.PrismaClientKnownRequestError) || cause.code !== "P2002" ||
+          !(Array.isArray(target) && target.length === 1 && target[0] === "slug")) throw cause;
     }
-    return { id: recipe.id, slug: recipe.slug };
-  }, { timeout: 20_000 });
+  }
+  throw new RecipeWriteError(409, "Не удалось назначить уникальный адрес рецепта. Повторите попытку.");
+}
+
+// Только сервер: каскадные FK удаляют состав, шаги и избранное.
+// Общие IngredientMeasurement и справочники намеренно не удаляем.
+export async function deleteOwnedRecipe(slug: string, authorId: string): Promise<void> {
+  if (!isRecipeSlug(slug)) throw new RecipeWriteError(400, "Некорректный идентификатор рецепта.");
+  await prisma.$transaction(async (tx) => {
+    const result = await tx.recipe.deleteMany({ where: { slug, authorId } });
+    if (result.count === 0) await missingOrForbidden(tx, slug);
+  });
 }

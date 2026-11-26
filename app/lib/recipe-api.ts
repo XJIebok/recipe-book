@@ -1,6 +1,6 @@
 // Клиентские запросы к API рецептов и избранного.
 import { recipeFilterParams } from "./recipe-search-params";
-import type { RecipeCardDTO, RecipeFilters } from "../types/recipes";
+import type { RecipeCardDTO, RecipeFilters, RecipeScope, RecipeDetailsDTO } from "../types/recipes";
 
 export class RecipeApiError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -29,11 +29,11 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
 
 export async function fetchRecipeCards(
   signal?: AbortSignal,
-  scope: "all" | "favorites" = "all",
+  scope: RecipeScope = "all",
   filters: RecipeFilters = {},
 ): Promise<RecipeCardDTO[]> {
   const params = recipeFilterParams(filters);
-  if (scope === "favorites") params.set("scope", scope);
+  if (scope !== "all") params.set("scope", scope);
   const query = params.toString();
   const path = query ? `/api/recipes?${query}` : "/api/recipes";
   const data = await request(path, { signal });
@@ -59,4 +59,44 @@ export function recipeErrorMessage(cause: unknown): string {
   // Ошибки сети (TypeError) не содержат полезных пользователю подробностей.
   return cause instanceof Error && !(cause instanceof TypeError)
     ? cause.message : "Не удалось связаться с сервером. Повторите попытку.";
+}
+
+// Общие методы для будущего редактора. JSON проверяется сервером.
+export async function fetchRecipeDetails(slug: string, signal?: AbortSignal): Promise<RecipeDetailsDTO> {
+  const data = await request(`/api/recipes/${encodeURIComponent(slug)}`, { signal });
+  if (!data || typeof data !== "object" || !("recipe" in data) ||
+      !data.recipe || typeof data.recipe !== "object" || !("slug" in data.recipe) || data.recipe.slug !== slug) {
+    throw new Error("Сервер вернул некорректный рецепт.");
+  }
+  return data.recipe as RecipeDetailsDTO;
+}
+
+type SavedRecipe = { id: number; slug: string };
+async function writeRecipe(method: "POST" | "PUT", path: string, input: unknown): Promise<SavedRecipe> {
+  const data = await request(path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!data || typeof data !== "object" || !("recipe" in data) || !data.recipe ||
+      typeof data.recipe !== "object" || !("id" in data.recipe) || typeof data.recipe.id !== "number" ||
+      !("slug" in data.recipe) || typeof data.recipe.slug !== "string") {
+    throw new Error("Сервер не подтвердил сохранение рецепта.");
+  }
+  return { id: data.recipe.id, slug: data.recipe.slug };
+}
+
+export function createRecipe(input: unknown): Promise<SavedRecipe> {
+  return writeRecipe("POST", "/api/recipes", input);
+}
+
+export function updateRecipe(slug: string, input: unknown): Promise<SavedRecipe> {
+  return writeRecipe("PUT", `/api/recipes/${encodeURIComponent(slug)}`, input);
+}
+
+export async function deleteRecipe(slug: string): Promise<void> {
+  const data = await request(`/api/recipes/${encodeURIComponent(slug)}`, { method: "DELETE" });
+  if (!data || typeof data !== "object" || !("deleted" in data) || data.deleted !== true) {
+    throw new Error("Сервер не подтвердил удаление рецепта.");
+  }
 }
