@@ -1,3 +1,4 @@
+import { isPublicRecipeImage } from "../recipe-images/paths";
 import { z } from "zod";
 import { NUMERIC_UNITS, QUALITATIVE_UNITS } from "./units";
 import { CUISINES } from "../../data/cuisines";
@@ -15,7 +16,7 @@ const dbAmount = z.number().finite().min(0.001).max(DECIMAL_MAX).refine(
   "Допускается не более 3 знаков после запятой",
 );
 
-const fraction = z.number().finite().gt(0).lte(1).refine(
+export const stepFractionSchema = z.number().finite().gt(0).lte(1).refine(
   (value) => fitsScale(value, 6) && Math.round(value * 1_000_000) > 0,
   "Доля должна помещаться в DECIMAL(8,6)",
 );
@@ -54,7 +55,7 @@ const localKey = z.string().trim().min(1).max(100).regex(
 
 const optionalText = (max: number) => z.string().trim().max(max).nullable().optional();
 
-const recipeIngredientSchema = z.object({
+export const recipeIngredientSchema = z.object({
   // Локальный ключ в JSON. Не является ID в PostgreSQL.
   key: localKey,
   ingredientId: localKey,
@@ -66,10 +67,10 @@ const recipeIngredientSchema = z.object({
 const stepUsageSchema = z.object({
   ingredientKey: localKey,
   // Отсутствие fraction означает «используется без указания расхода».
-  fraction: fraction.nullable().optional(),
+  fraction: stepFractionSchema.nullable().optional(),
 }).strict();
 
-const recipeStepSchema = z.object({
+export const recipeStepSchema = z.object({
   description: z.string().trim().min(1).max(10_000),
   image: optionalText(2048),
   imageAlt: optionalText(1000),
@@ -111,12 +112,7 @@ export const recipeImportSchema = z.object({
     seenKeys.add(item.key);
 
     // RecipeIngredient в БД уникален по (recipeId, measurementId).
-    const q = item.quantity;
-    const signature = q.type === "qualitative"
-      ? `${item.ingredientId}|${q.value}|null|null`
-      : q.type === "exact"
-        ? `${item.ingredientId}|${q.unit}|${q.amount.toFixed(3)}|null`
-        : `${item.ingredientId}|${q.unit}|${q.min.toFixed(3)}|${q.max.toFixed(3)}`;
+    const signature = ingredientMeasurementSignature(item);
     if (seenMeasurements.has(signature)) {
       context.addIssue({
         code: "custom", path: ["ingredients", index],
@@ -157,12 +153,22 @@ export const recipeImportSchema = z.object({
 export type RecipeImportInput = z.infer<typeof recipeImportSchema>;
 export type RecipeImportIngredient = RecipeImportInput["ingredients"][number];
 
+// Одна и та же проверка дубликатов в редакторе и при серверном сохранении.
+export function ingredientMeasurementSignature(item: RecipeImportIngredient): string {
+  const q = item.quantity;
+  return q.type === "qualitative"
+    ? `${item.ingredientId}|${q.value}|null|null`
+    : q.type === "exact"
+      ? `${item.ingredientId}|${q.unit}|${q.amount.toFixed(3)}|null`
+      : `${item.ingredientId}|${q.unit}|${q.min.toFixed(3)}|${q.max.toFixed(3)}`;
+}
+
 export function parseRecipeImport(data: unknown): RecipeImportInput {
   return recipeImportSchema.parse(data);
 }
 
 // Дополнительная граница доверия для публикации через веб-API.
-// Локальный seed/CLI остаются совместимыми. Загрузка файлов появится на этапе 11.
+// Локальный seed/CLI остаются совместимыми. Разрешены статические и загруженные фотографии.
 export function validatePublicMedia(recipe: RecipeImportInput): void {
   z.object({
     image: publicImage,
@@ -171,9 +177,9 @@ export function validatePublicMedia(recipe: RecipeImportInput): void {
   }).parse(recipe);
 }
 
-const publicImage = z.string().regex(
-  /^\/images\/recipes\/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp|avif)$/i,
-  "Фото должно быть локальным изображением из /images/recipes/; загрузка файлов пока недоступна.",
+const publicImage = z.string().refine(
+  isPublicRecipeImage,
+  "Фото должно быть локальным изображением рецепта.",
 ).nullable().optional();
 
 const publicVideo = z.string().refine((value) => {

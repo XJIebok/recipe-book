@@ -1,3 +1,6 @@
+import { recipePhotoAlt } from "../recipe-editor/photo-alt";
+import { uploadedImageFilename } from "../recipe-images/paths";
+import { uploadedImageExists } from "../recipe-images/storage";
 import { randomUUID } from "node:crypto";
 import { Prisma, type Cuisine } from "@prisma/client";
 import { prisma } from "../prisma";
@@ -112,7 +115,15 @@ export async function saveRecipe(
   const authorId = options.mode === "replace-seeded" ? null : options.authorId ?? null;
   // Создание ингредиентов разрешено лишь доверенному локальному импорту.
   const canCreateIngredients = !authorId && !isUpdate && options.allowCreateIngredients;
-  if (authorId) validatePublicMedia(input);
+  if (authorId) {
+    validatePublicMedia(input);
+    const images = new Set([input.image, ...input.steps.map((step) => step.image)]);
+    for (const image of images) {
+      if (image && uploadedImageFilename(image) && !(await uploadedImageExists(image))) {
+        throw new RecipeWriteError(400, "Загруженная фотография не найдена. Загрузите её заново.");
+      }
+    }
+  }
 
   async function persist(slug: string) {
     if (!isRecipeSlug(slug)) throw new RecipeWriteError(400, "Некорректный идентификатор рецепта.");
@@ -124,7 +135,7 @@ export async function saveRecipe(
         baseServings: input.baseServings,
         cookingTimeMinutes: input.cookingTimeMinutes,
         image: input.image ?? null,
-        imageAlt: input.imageAlt ?? null,
+        imageAlt: authorId ? (input.image ? recipePhotoAlt(input.title) : null) : input.imageAlt ?? null,
         videoUrl: input.videoUrl ?? null,
       };
 
@@ -204,7 +215,7 @@ export async function saveRecipe(
             position: index + 1,
             description: step.description,
             image: step.image ?? null,
-            imageAlt: step.imageAlt ?? null,
+            imageAlt: authorId ? (step.image ? recipePhotoAlt(input.title, index + 1) : null) : step.imageAlt ?? null,
             durationMinutes: step.durationMinutes ?? null,
           },
           select: { id: true },

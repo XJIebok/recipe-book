@@ -2,6 +2,8 @@
 // а также локальный пересчёт количества ингредиентов без повторного получения рецепта.
 "use client";
 
+import Image from "next/image";
+import { isPublicRecipeImage, uploadedImageFilename } from "../../../lib/recipe-images/paths";
 import { useEffect, useRef, useState } from "react";
 import type { IngredientQuantity } from "../../../data/recipes";
 import type { RecipeDetailsDTO, RecipeIngredientDTO } from "../../../types/recipes";
@@ -541,6 +543,8 @@ export default function RecipeDetails({
           {recipe.steps.map((step) => (
             <li key={step.id}>
               <p>{step.description}</p>
+              {step.durationMinutes != null && <p>Время: {step.durationMinutes} мин.</p>}
+              {step.image && isPublicRecipeImage(step.image) && <Image src={step.image} alt={step.imageAlt || `Фото шага ${step.position}`} width={720} height={480} sizes="(max-width: 720px) 100vw, 720px" unoptimized={Boolean(uploadedImageFilename(step.image))} style={{ width: "100%", height: "auto", maxWidth: 540, aspectRatio: "3 / 2", objectFit: "cover", borderRadius: 8 }} />}
 
               {step.ingredients &&
               step.ingredients.length > 0 ? (

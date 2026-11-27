@@ -1,3 +1,5 @@
+import Image from "next/image";
+import { isPublicRecipeImage, uploadedImageFilename } from "../../lib/recipe-images/paths";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -36,6 +38,7 @@ export default async function RecipePage({
 
       <h1>{recipe.title}</h1>
 
+      {recipe.image && isPublicRecipeImage(recipe.image) && <Image src={recipe.image} alt={recipe.imageAlt || recipe.title} width={960} height={640} sizes="(max-width: 900px) 100vw, 900px" unoptimized={Boolean(uploadedImageFilename(recipe.image))} style={{ width: "100%", height: "auto", maxWidth: 720, aspectRatio: "3 / 2", objectFit: "cover", borderRadius: 12 }} />}
       <p className="lead">{recipe.summary}</p>
 
       <section>

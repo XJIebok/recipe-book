@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { uploadedImageFilename } from "../../lib/recipe-images/paths";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CUISINE_LABELS } from "../../data/cuisines";
 import { foodPlaces, recipePlaces } from "../../data/foodPlaces";
@@ -120,6 +121,7 @@ function GalleryContent() {
                 {recipe.image ? (
                   <Image
                     src={recipe.image}
+                    unoptimized={Boolean(uploadedImageFilename(recipe.image))}
                     alt={recipe.imageAlt || recipe.title}
                     fill
                     sizes="(max-width: 530px) calc(100vw - 24px), (max-width: 790px) calc(50vw - 24px), 300px"

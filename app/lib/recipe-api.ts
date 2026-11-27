@@ -1,3 +1,5 @@
+import { uploadedImageFilename } from "./recipe-images/paths";
+import { photoFileIssue } from "./recipe-editor/photo-policy";
 // Клиентские запросы к API рецептов и избранного.
 import { recipeFilterParams } from "./recipe-search-params";
 import type { RecipeCardDTO, RecipeFilters, RecipeScope, RecipeDetailsDTO } from "../types/recipes";
@@ -99,4 +101,17 @@ export async function deleteRecipe(slug: string): Promise<void> {
   if (!data || typeof data !== "object" || !("deleted" in data) || data.deleted !== true) {
     throw new Error("Сервер не подтвердил удаление рецепта.");
   }
+}
+
+// Вызывается перед публикацией, не при каждом выборе фото в черновике.
+export async function uploadRecipePhoto(file: Blob): Promise<string> {
+  const issue = photoFileIssue(file);
+  if (issue) throw new Error(issue);
+  const data = await request("/api/recipe-images", {
+    method: "POST", headers: { "Content-Type": file.type }, body: file,
+  });
+  if (!data || typeof data !== "object" || !("image" in data) || typeof data.image !== "string" || !uploadedImageFilename(data.image)) {
+    throw new Error("Сервер не подтвердил загрузку фотографии.");
+  }
+  return data.image;
 }

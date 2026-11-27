@@ -12,15 +12,20 @@ type Props = {
   maxSelected: number;
 };
 
+function useIngredientSearch(options: IngredientOptionDTO[]) {
+  const [query, setQuery] = useState("");
+  const rows = useMemo(() => flattenIngredientTree(options), [options]);
+  const normalized = query.trim().toLocaleLowerCase("ru");
+  const visible = rows.filter(({ ingredient }) => ingredient.name.toLocaleLowerCase("ru").includes(normalized));
+  return { query, setQuery, normalized, visible };
+}
+
 export default function IngredientPicker({ options, value, onChange, maxSelected }: Props) {
   const searchId = useId();
   const hintId = useId();
-  const [query, setQuery] = useState("");
-  const rows = useMemo(() => flattenIngredientTree(options), [options]);
+  const { query, setQuery, normalized, visible } = useIngredientSearch(options);
   const names = useMemo(() => new Map(options.map((item) => [item.id, item.name])), [options]);
   const selected = new Set(value);
-  const normalized = query.trim().toLocaleLowerCase("ru");
-  const visible = rows.filter(({ ingredient }) => ingredient.name.toLocaleLowerCase("ru").includes(normalized));
 
   function toggle(id: string) {
     if (selected.has(id)) onChange(value.filter((item) => item !== id));
@@ -66,6 +71,34 @@ export default function IngredientPicker({ options, value, onChange, maxSelected
           ))}
         </div>
       ) : <p className={styles.hint}>{options.length ? "Ингредиенты не найдены." : "Справочник пока пуст."}</p>}
+    </fieldset>
+  );
+}
+
+// Редактор выбирает ровно один ID, без поискового расширения по потомкам.
+export function SingleIngredientPicker({ options, value, onSelect }: {
+  options: IngredientOptionDTO[]; value: string; onSelect: (id: string) => void;
+}) {
+  const searchId = useId();
+  const { query, setQuery, normalized, visible } = useIngredientSearch(options);
+  return (
+    <fieldset className={styles.picker}>
+      <legend>Выбор продукта</legend>
+      <label htmlFor={searchId}>Найти ингредиент</label>
+      <input id={searchId} type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+        placeholder="Например, курица" onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault(); }} />
+      <p className={styles.hint} role="status">Найдено: {visible.length}. Выбирается только указанный продукт.</p>
+      {visible.length ? <div className={styles.list}>
+        {visible.map(({ ingredient, depth, ancestors }) => (
+          <button type="button" key={ingredient.id} className={styles.singleOption} aria-pressed={value === ingredient.id}
+            style={{ paddingInlineStart: `${0.5 + Math.min(normalized ? 0 : depth, 4) * 0.65}rem` }}
+            onClick={() => onSelect(ingredient.id)}>
+            <span className={styles.optionText}>{ingredient.name}
+              {normalized && ancestors.length ? <small>{ancestors.join(" › ")}</small> : null}
+            </span>
+          </button>
+        ))}
+      </div> : <p className={styles.hint}>{options.length ? "Ингредиенты не найдены." : "Справочник пока пуст."}</p>}
     </fieldset>
   );
 }

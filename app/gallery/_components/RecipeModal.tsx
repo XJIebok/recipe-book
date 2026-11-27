@@ -2,6 +2,7 @@
 "use client";
 
 import Image from "next/image";
+import { uploadedImageFilename } from "../../lib/recipe-images/paths";
 import Link from "next/link";
 import { useAuth } from "../../providers/AuthProvider";
 import {
@@ -154,6 +155,7 @@ export default function RecipeModal({
           {recipe.image ? (
             <Image
               src={recipe.image}
+                    unoptimized={Boolean(uploadedImageFilename(recipe.image))}
               alt={recipe.imageAlt || recipe.title}
               fill
               sizes="(max-width: 480px) calc(100vw - 48px), (max-width: 720px) calc(100vw - 80px), 632px"

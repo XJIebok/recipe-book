@@ -71,6 +71,7 @@ export default function AccountPage() {
       </button>
       {logoutError ? <p role="alert">{logoutError}</p> : null}
 
+      <p><Link className="main-link" href="/recipes/new">Создать рецепт / черновики</Link></p>
       <FavoritesSection key={user.id} />
     </main>
   );

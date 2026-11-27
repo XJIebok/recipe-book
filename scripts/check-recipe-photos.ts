@@ -1,0 +1,76 @@
+import { cropRectangle, DEFAULT_CROP, PHOTO_WIDTH, PHOTO_HEIGHT } from "../app/lib/recipe-editor/photo-crop";
+import { recipePhotoAlt } from "../app/lib/recipe-editor/photo-alt";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import sharp from "sharp";
+import { normalizeRecipePhoto } from "../app/lib/recipe-images/normalize";
+import { storeRecipeImage, readRecipeImage, uploadedImageExists } from "../app/lib/recipe-images/storage";
+import { isPublicRecipeImage, uploadedImageFilename } from "../app/lib/recipe-images/paths";
+import { MAX_PHOTO_BYTES, photoFileIssue } from "../app/lib/recipe-editor/photo-policy";
+import { draftPhotoBytes, replacementPhotoIssue, resolveDraftPhotos } from "../app/lib/recipe-editor/photos";
+import { newDraftRecord } from "../app/lib/recipe-editor/draft";
+import { recipeEditorReducer } from "../app/lib/recipe-editor/reducer";
+
+async function main() {
+  assert.deepEqual(cropRectangle(2000, 1000, DEFAULT_CROP), { x: 250, y: 0, width: 1500, height: 1000 });
+  assert.deepEqual(cropRectangle(1000, 2000, { zoom: 1, x: 50, y: 0 }), { x: 0, y: 0, width: 1000, height: 1000 / 1.5 });
+  assert.equal(cropRectangle(2000, 1000, { zoom: 2, x: 100, y: 100 }).x, 1250);
+  assert.equal(recipePhotoAlt("  Блины  ", 2), "Фото: Блины, шаг 2");
+  const directory = await mkdtemp(path.join(tmpdir(), "recipe-photo-test-"));
+  const oldDirectory = process.env.RECIPE_IMAGE_DIR;
+  process.env.RECIPE_IMAGE_DIR = directory;
+  try {
+    const jpeg = await sharp({ create: { width: 2000, height: 1000, channels: 3, background: "#bb5533" } }).jpeg().toBuffer();
+    const png = await sharp({ create: { width: 30, height: 20, channels: 4, background: "#ffffff00" } }).png().toBuffer();
+    const webp = await normalizeRecipePhoto(jpeg, "image/jpeg");
+    const metadata = await sharp(webp).metadata();
+    assert.equal(metadata.format, "webp"); assert.equal(metadata.width, PHOTO_WIDTH); assert.equal(metadata.height, PHOTO_HEIGHT);
+    assert.equal(metadata.exif, undefined);
+    assert.equal((await sharp(await normalizeRecipePhoto(png, "image/png")).metadata()).width, PHOTO_WIDTH);
+    assert.equal((await sharp(await normalizeRecipePhoto(webp, "image/webp")).metadata()).format, "webp");
+    await assert.rejects(normalizeRecipePhoto(jpeg, "image/png"));
+    await assert.rejects(normalizeRecipePhoto(Buffer.from("<svg/>"), "image/jpeg"));
+    await assert.rejects(normalizeRecipePhoto(Buffer.alloc(MAX_PHOTO_BYTES + 1), "image/jpeg"));
+    await assert.rejects(normalizeRecipePhoto(Buffer.alloc(0), "image/jpeg"));
+    const tooBig = await sharp({ create: { width: 5001, height: 5000, channels: 3, background: "white" } }).png().toBuffer();
+    await assert.rejects(normalizeRecipePhoto(tooBig, "image/png"));
+    const urls = await Promise.all([storeRecipeImage(webp), storeRecipeImage(webp)]);
+    assert.equal(urls[0], urls[1]);
+    const name = uploadedImageFilename(urls[0]); assert.ok(name);
+    assert.deepEqual(await readRecipeImage(name), webp);
+    assert.equal((await readdir(directory)).length, 1);
+    assert.equal(await uploadedImageExists(urls[0]), true);
+    assert.equal(await uploadedImageExists(`/api/recipe-images/${"0".repeat(64)}.webp`), false);
+    await assert.rejects(readRecipeImage("../x.webp"));
+    assert.ok(isPublicRecipeImage("/images/recipes/pancakes.jpg"));
+    assert.ok(!isPublicRecipeImage("https://example.com/a.jpg"));
+    assert.ok(!isPublicRecipeImage(`${urls[0]}?x=1`));
+    const file = new Blob([new Uint8Array(jpeg)], { type: "image/jpeg" });
+    assert.equal(photoFileIssue(file), null);
+    assert.ok(photoFileIssue(new Blob(["test"], { type: "image/svg+xml" })));
+    assert.ok(photoFileIssue(new Blob([], { type: "image/png" })));
+    const initial = newDraftRecord("user", "draft", 1);
+    const withStep = recipeEditorReducer(initial, { type: "step-add", now: 2, step: { key: "step-a", description: "Шаг", durationMinutes: "", ingredients: [], image: null, imageAlt: "", imageFile: null } });
+    const mainPhoto = recipeEditorReducer(withStep, { type: "recipe-photo", now: 3, patch: { imageFile: file, image: null } });
+    const both = recipeEditorReducer(mainPhoto, { type: "step-photo", key: "step-a", now: 4, patch: { imageFile: file } });
+    assert.equal(draftPhotoBytes(both.draft), file.size * 2);
+    assert.equal(replacementPhotoIssue(both.draft, both.draft, file), null);
+    const clone = structuredClone(both); assert.equal(clone.draft.imageFile?.size, file.size);
+    const removed = recipeEditorReducer(both, { type: "step-photo", key: "step-a", now: 5, patch: { imageFile: null, image: null } });
+    assert.equal(draftPhotoBytes(removed.draft), file.size);
+    assert.equal(both.draft.steps[0].imageFile, file);
+    let uploads = 0;
+    const resolved = await resolveDraftPhotos(both.draft, async () => { uploads++; return urls[0]; });
+    assert.equal(uploads, 1); assert.equal(resolved.image, urls[0]); assert.equal(resolved.steps[0].image, urls[0]);
+    assert.equal(resolved.imageFile, null); assert.equal(both.draft.imageFile, file);
+    await assert.rejects(resolveDraftPhotos(both.draft, async () => { throw new Error("offline"); }));
+    assert.equal(both.draft.imageFile, file);
+    console.log("Проверки фотографий пройдены.");
+  } finally {
+    if (oldDirectory === undefined) delete process.env.RECIPE_IMAGE_DIR; else process.env.RECIPE_IMAGE_DIR = oldDirectory;
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+void main().catch((error: unknown) => { console.error(error); process.exitCode = 1; });

@@ -63,3 +63,9 @@ export type RecipeFilters = {
 };
 
 export type RecipeScope = "all" | "favorites" | "mine";
+
+export type MeasurementUnitOptionDTO = {
+  code: string;
+  name: string;
+  kind: "NUMERIC" | "QUALITATIVE";
+};

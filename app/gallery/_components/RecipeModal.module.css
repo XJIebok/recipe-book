@@ -78,7 +78,7 @@
   position: relative;
 
   width: calc(100% - 48px);
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 3 / 2;
 
   margin: 24px;
   overflow: hidden;
