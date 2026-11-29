@@ -7,6 +7,7 @@ import { RecipeFilterError } from "../validation/recipe-filters";
 import { NUMERIC_UNITS, QUALITATIVE_UNITS } from "./recipe-import/units";
 import type {
   RecipeCardDTO,
+  PreparationUsageAmount,
   RecipeDetailsDTO,
   RecipeIngredientDTO,
   RecipeFilters,
@@ -53,6 +54,8 @@ const detailsSelect = {
       image: true,
       imageAlt: true,
       durationMinutes: true,
+      outputs: {orderBy:{id:"asc"},select:{id:true,name:true}},
+      outputUsages: {orderBy:{id:"asc"},select:{outputId:true,kind:true,fraction:true,amount:true,maxAmount:true,unitCode:true}},
       usages: {
         orderBy: { id: "asc" },
         select: { recipeIngredientId: true, fraction: true },
@@ -64,6 +67,22 @@ const detailsSelect = {
 type CardRow = Prisma.RecipeGetPayload<{ select: typeof cardSelect }>;
 type DetailsRow = Prisma.RecipeGetPayload<{ select: typeof detailsSelect }>;
 type MeasurementRow = DetailsRow["ingredients"][number]["measurement"];
+
+function toOutputQuantity(row: DetailsRow["steps"][number]["outputUsages"][number]): PreparationUsageAmount {
+  if(row.kind==="FRACTION" && row.fraction!==null)return {type:"fraction",fraction:row.fraction.toNumber()};
+  if(row.kind==="REMAINING")return {type:"remaining"};
+  if(row.kind==="UNSPECIFIED")return {type:"unspecified"};
+  if(row.kind==="QUALITATIVE") {
+    const value=QUALITATIVE_UNITS.find(code=>code===row.unitCode);
+    if(value)return {type:"qualitative",value};
+  }
+  const unit=NUMERIC_UNITS.find(code=>code===row.unitCode);
+  if(unit && row.amount!==null) {
+    if(row.kind==="EXACT")return {type:"exact",amount:row.amount.toNumber(),unit};
+    if(row.kind==="RANGE" && row.maxAmount!==null)return {type:"range",min:row.amount.toNumber(),max:row.maxAmount.toNumber(),unit};
+  }
+  throw new Error("Некорректный расход заготовки в БД.");
+}
 
 // Восстанавливаем exact / range / qualitative из нормализованной модели БД.
 function toQuantity(measurement: MeasurementRow): RecipeIngredientDTO["quantity"] {
@@ -197,6 +216,8 @@ export async function getRecipeDetails(
       image: step.image,
       imageAlt: step.imageAlt,
       durationMinutes: step.durationMinutes,
+      outputs:step.outputs,
+      outputUsages:step.outputUsages.map(usage=>({outputId:usage.outputId,quantity:toOutputQuantity(usage)})),
       ingredients: step.usages.map((usage) => ({
         recipeIngredientId: usage.recipeIngredientId,
         fraction: usage.fraction?.toNumber() ?? null,

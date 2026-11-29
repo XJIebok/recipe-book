@@ -5,6 +5,7 @@ import { ZodError } from "zod";
 import { draftInputCandidate } from "./converters";
 import { editorUnitOptions, ingredientIssues } from "./ingredients";
 import { fractionTotals, stepIssues } from "./steps";
+import { preparationIssues } from "./preparation-validation";
 import { draftNumber } from "./step-fractions";
 import { draftPhotoBytes } from "./photos";
 import { MAX_DRAFT_PHOTO_BYTES, photoFileIssue } from "./photo-policy";
@@ -36,6 +37,11 @@ export function publicationReport(draft: RecipeDraft, ingredients: readonly Ingr
     if (group === "steps") {
       const step = typeof index === "number" ? draft.steps[index] : undefined;
       if (!step) { add("error", "steps", "editor-add-step", "Приготовление", "Добавьте хотя бы один шаг или проверьте число шагов."); return; }
+      if(field === "outputs" || field === "outputUsages") {
+        const entry = typeof usageIndex === "number" ? (field === "outputs" ? step.outputs?.[usageIndex] : step.outputUsages?.[usageIndex]) : undefined;
+        const target = entry ? "key" in entry ? `output-${step.key}-${entry.key}-name` : `output-usage-${step.key}-${entry.outputKey}-card` : `step-${step.key}-description`;
+        add("error","steps",target,`Шаг ${Number(index)+1}`,message);return;
+      }
       const usage = typeof usageIndex === "number" ? step.ingredients[usageIndex] : undefined;
       const target = field === "ingredients" && usage ? `usage-${step.key}-${usage.ingredientKey}` : `step-${step.key}-${field === "durationMinutes" ? "duration" : field === "image" || field === "imageAlt" ? "photo" : "description"}`;
       add("error", "steps", target, `Шаг ${Number(index)+1}`, field === "description" ? "Введите описание шага (1–10 000 символов)." : field === "durationMinutes" ? "Укажите целое неотрицательное время или оставьте поле пустым." : field === "ingredients" ? "Проверьте связь и долю ингредиента (больше 0, не больше 100%, до 4 знаков)." : message); return;
@@ -61,6 +67,12 @@ export function publicationReport(draft: RecipeDraft, ingredients: readonly Ingr
   }
   try { validatePublicMedia(candidate); } catch (e) { if (e instanceof ZodError) e.issues.forEach(i => schemaIssue(i.path, i.message)); else throw e; }
   const editorUnits = editorUnitOptions(units);
+  for(const issue of preparationIssues(draft,editorUnits)) {
+    if(issue.level==="error") {
+      for(let i=result.length-1;i>=0;i--)if(result[i].level==="error"&&result[i].target===issue.target&&result[i].title.startsWith("Шаг "))result.splice(i,1);
+    }
+    add(issue.level,"steps",issue.target,issue.title,issue.message);
+  }
   // Точные подсказки справочника (сервер повторно проверяет актуальность).
   for (const [key, messages] of ingredientIssues(draft.ingredients, ingredients, editorUnits)) {
     const i = draft.ingredients.findIndex(item => item.key === key);

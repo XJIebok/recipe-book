@@ -1,4 +1,5 @@
-import type { DraftMedia, DraftIngredient, DraftQuantity, DraftRecord, DraftStep, EditorMode, EditorSection, RecipeDraft } from "../../types/recipe-draft";
+import { outputIndex, removeOutputLinks } from "./preparations";
+import type { DraftOutput, DraftOutputQuantity, DraftMedia, DraftIngredient, DraftQuantity, DraftRecord, DraftStep, EditorMode, EditorSection, RecipeDraft } from "../../types/recipe-draft";
 
 export type EditorAction =
   | { type: "basic"; patch: Partial<Pick<RecipeDraft, "title" | "summary" | "cuisine" | "baseServings" | "cookingTimeMinutes" | "videoUrl" | "imageAlt">> }
@@ -17,6 +18,12 @@ export type EditorAction =
   | { type: "step-usage-add"; key: string; ingredientKey: string }
   | { type: "step-usage-remove"; key: string; ingredientKey: string }
   | { type: "step-usage-percent"; key: string; ingredientKey: string; percent: string }
+  | { type: "output-add"; key: string; output: DraftOutput }
+  | { type: "output-name"; key: string; outputKey: string; name: string }
+  | { type: "output-remove"; key: string; outputKey: string }
+  | { type: "output-usage-add"; key: string; outputKey: string }
+  | { type: "output-usage-remove"; key: string; outputKey: string }
+  | { type: "output-usage-quantity"; key: string; outputKey: string; quantity: DraftOutputQuantity }
   | { type: "mode"; mode: EditorMode }
   | { type: "section"; section: EditorSection };
 
@@ -69,7 +76,8 @@ export function recipeEditorReducer(record: DraftRecord, action: TimedEditorActi
     }
     case "step-remove": {
       if (!record.draft.steps.some((step) => step.key === action.key)) return record;
-      return { ...next, draft: { ...record.draft, steps: record.draft.steps.filter((step) => step.key !== action.key) } };
+      const keys = new Set(record.draft.steps.find(step=>step.key===action.key)?.outputs?.map(o=>o.key) ?? []);
+      return { ...next, draft: removeOutputLinks({...record.draft,steps:record.draft.steps.filter(step=>step.key!==action.key)},keys) };
     }
     case "step-move": {
       const steps = [...record.draft.steps];
@@ -78,6 +86,33 @@ export function recipeEditorReducer(record: DraftRecord, action: TimedEditorActi
       if (index < 0 || target < 0 || target >= steps.length) return record;
       [steps[index], steps[target]] = [steps[target], steps[index]];
       return { ...next, draft: { ...record.draft, steps } };
+    }
+    case "output-add":
+    case "output-name":
+    case "output-remove":
+    case "output-usage-add":
+    case "output-usage-remove":
+    case "output-usage-quantity": {
+      const draft=record.draft, index=draft.steps.findIndex(s=>s.key===action.key);
+      if(index<0)return record;
+      const step=draft.steps[index], outputs=step.outputs??[], usages=step.outputUsages??[];
+      let updated:DraftStep;
+      if(action.type==="output-add") {
+        if(outputs.length>=500||outputIndex(draft).has(action.output.key))return record;
+        updated={...step,outputs:[...outputs,action.output]};
+      } else if(action.type==="output-name"||action.type==="output-remove") {
+        if(!outputs.some(o=>o.key===action.outputKey))return record;
+        updated={...step,outputs:action.type==="output-name"?outputs.map(o=>o.key===action.outputKey?{...o,name:action.name}:o):outputs.filter(o=>o.key!==action.outputKey)};
+      } else if(action.type==="output-usage-add") {
+        const source=outputIndex(draft).get(action.outputKey);
+        if(!source||source.index>=index||usages.length>=500||usages.some(u=>u.outputKey===action.outputKey))return record;
+        updated={...step,outputUsages:[...usages,{outputKey:action.outputKey,quantity:{type:"unspecified"}}]};
+      } else {
+        if(!usages.some(u=>u.outputKey===action.outputKey))return record;
+        updated={...step,outputUsages:action.type==="output-usage-remove"?usages.filter(u=>u.outputKey!==action.outputKey):usages.map(u=>u.outputKey===action.outputKey?{...u,quantity:action.quantity}:u)};
+      }
+      const changed={...draft,steps:draft.steps.map((s,i)=>i===index?updated:s)};
+      return {...next,draft:action.type==="output-remove"?removeOutputLinks(changed,new Set([action.outputKey])):changed};
     }
     case "step-patch":
     case "step-usage-add":

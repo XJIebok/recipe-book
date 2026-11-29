@@ -1,0 +1,21 @@
+// Проверка полного примера настоящей схемой импорта, а не второй схемой помощника.
+import assert from "node:assert/strict";
+import { preparationExample } from "../app/lib/ai-assistant/prompt-builder";
+import { parseRecipeImport,validatePublicMedia } from "../app/lib/recipe-import/validation";
+import { recipeInputToDraft,draftToRecipeInput } from "../app/lib/recipe-editor/converters";
+import { CUISINES } from "../app/data/cuisines";
+import { MEASUREMENT_UNITS } from "../app/lib/recipe-import/units";
+import { ingredients } from "../app/data/ingredients";
+const example=preparationExample({ingredients:ingredients.map(i=>({...i,parentId:i.parentId??null})),units:MEASUREMENT_UNITS,cuisines:CUISINES});
+assert.ok(example);
+const input=parseRecipeImport(example);
+validatePublicMedia(input);
+let key=0;
+const draft=recipeInputToDraft(input,()=>`step-${++key}`);
+const roundtrip=draftToRecipeInput(draft);
+assert.equal(roundtrip.formatVersion,2);
+assert.deepEqual(roundtrip.ingredients,input.ingredients);
+assert.deepEqual(roundtrip.steps[0].outputs,input.steps[0].outputs);
+assert.deepEqual(roundtrip.steps[1].outputUsages,input.steps[1].outputUsages);
+assert.deepEqual(roundtrip.steps[2].outputUsages,input.steps[2].outputUsages);
+console.log("AI prompt example: Zod, media validation and editor round trip passed.");

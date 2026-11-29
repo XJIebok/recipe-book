@@ -37,7 +37,13 @@ export default function RecipeEditor({ initial, cuisines, ingredients, units, on
   useEffect(() => {
     if (!focusIssue || record.section !== focusIssue.section) return;
     const element = document.getElementById(focusIssue.target) ?? document.getElementById(`${focusIssue.target}-card`) ?? sectionRefs.current[focusIssue.section];
-    if (element) { element.scrollIntoView({block:"center"}); element.focus({preventScroll:true}); element.classList.add(styles.issueFocus); }
+    if (element) {
+      // Ошибка может находиться внутри свёрнутой карточки расхода.
+      for(let parent:Element|null=element;parent;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;
+      const cardDetails=element.querySelector<HTMLDetailsElement>("details[data-usage-editor]");
+      if(cardDetails)cardDetails.open=true;
+      element.scrollIntoView({block:"center"}); element.focus({preventScroll:true}); element.classList.add(styles.issueFocus);
+    }
     // Оставляем подсветку на несколько секунд, снимаем при следующем переходе/размонтировании.
     const timeout = window.setTimeout(()=>element?.classList.remove(styles.issueFocus),3000);
     return ()=>{window.clearTimeout(timeout);element?.classList.remove(styles.issueFocus);};

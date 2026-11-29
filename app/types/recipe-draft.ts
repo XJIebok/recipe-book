@@ -10,11 +10,16 @@ export type DraftIngredient = { key: string; ingredientId: string; quantity: Dra
 export type DraftMedia = { image: string | null; imageAlt: string; imageFile: Blob | null };
 // Старые черновики содержат десятичную долю; новые могут хранить сырой ввод процентов.
 export type DraftStepUsage = { ingredientKey: string; fraction: string; fractionFormat?: "percent" };
+export type DraftOutput = { key: string; name: string };
+export type DraftOutputQuantity = DraftQuantity | { type: "fraction"; percent: string } | { type: "remaining" } | { type: "unspecified" };
+export type DraftOutputUsage = { outputKey: string; quantity: DraftOutputQuantity };
 export type DraftStep = DraftMedia & {
   key: string;
   description: string;
   durationMinutes: string;
   ingredients: DraftStepUsage[];
+  outputs?: DraftOutput[];
+  outputUsages?: DraftOutputUsage[];
 };
 export type RecipeDraft = DraftMedia & {
   title: string;

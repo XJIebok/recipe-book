@@ -21,3 +21,19 @@
 .stepTools.stepTools { gap: 24px; }
 .amountCalculator summary { font-size: 13px; font-weight: 600; }
 @media (max-width: 480px) { .usageRow { padding: 10px; } }
+
+/* Одна карточка расхода: раскрытие и удаление независимы. */
+.collapsibleUsage { position:relative; min-width:0; }
+.collapsibleUsage details { min-width:0; }
+.usageSummary { cursor:pointer; display:flex; gap:8px; align-items:center; min-height:44px; padding-right:52px; list-style:none; color:#2f2a25; }
+.usageSummary::-webkit-details-marker { display:none; }
+.usageSummary::before { content:""; flex:0 0 8px; width:8px; height:8px; border-right:2px solid #8b4a2f; border-bottom:2px solid #8b4a2f; transform:rotate(-45deg); margin-right:3px; }
+.collapsibleUsage details[open] .usageSummary::before { transform:rotate(45deg); }
+.usageSummary > span { min-width:0; display:flex; flex-wrap:wrap; align-items:baseline; column-gap:8px; row-gap:3px; overflow-wrap:anywhere; }
+.usageSummary:focus-visible { outline:3px solid #8b4a2f; outline-offset:3px; border-radius:4px; }
+.usageRemove { position:absolute; top:0; right:0; }
+.usageBody { display:grid; gap:8px; margin-top:8px; border-top:1px solid #e4dcd3; padding-top:8px; }
+.outputQuantityFields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,90px),1fr)); gap:8px; }
+.outputSection { display:grid; gap:8px; border-top:1px solid #e4dcd3; padding-top:10px; }
+.outputSection > button { justify-self:start; }
+.outputNameRow { display:grid; grid-template-columns:minmax(0,1fr) 44px; gap:8px; align-items:end; }

@@ -1,4 +1,5 @@
 import { parseRecipeImport, type RecipeImportInput } from "../recipe-import/validation";
+import { outputQuantityToInput, inputToOutputQuantity, hasPreparations } from "./preparations";
 import type { DraftMedia, DraftQuantity, RecipeDraft } from "../../types/recipe-draft";
 
 import { recipePhotoAlt } from "./photo-alt";
@@ -15,10 +16,11 @@ function mediaInput(media: DraftMedia, alt: string) {
   return { image: media.image, imageAlt: media.image ? alt : null };
 }
 
-// Единый JSON v1; Zod уже проверяет числовые ограничения и связи.
+// JSON v1 для обычного рецепта, v2 при наличии заготовок.
 export function draftInputCandidate(draft: RecipeDraft) {
+  const withPreparations = hasPreparations(draft);
   return {
-    formatVersion: 1,
+    formatVersion: withPreparations ? 2 : 1,
     title: draft.title, summary: draft.summary, cuisine: draft.cuisine || null,
     baseServings: draftNumber(draft.baseServings), cookingTimeMinutes: draftNumber(draft.cookingTimeMinutes),
     ...mediaInput(draft, recipePhotoAlt(draft.title)), videoUrl: optionalText(draft.videoUrl),
@@ -28,6 +30,7 @@ export function draftInputCandidate(draft: RecipeDraft) {
     steps: draft.steps.map((step, index) => ({
       description: step.description, ...mediaInput(step, recipePhotoAlt(draft.title, index + 1)),
       durationMinutes: step.durationMinutes.trim() ? draftNumber(step.durationMinutes) : null,
+      ...(withPreparations ? {outputs: step.outputs ?? [], outputUsages: (step.outputUsages ?? []).map(usage => ({outputKey:usage.outputKey,quantity:outputQuantityToInput(usage.quantity)}))} : {}),
       ingredients: step.ingredients.map((usage) => ({
         ingredientKey: usage.ingredientKey,
         fraction: draftUsageFraction(usage),
@@ -58,6 +61,8 @@ export function recipeInputToDraft(raw: unknown, makeKey: () => string): RecipeD
       key: makeKey(), description: step.description, image: step.image ?? null,
       imageAlt: step.imageAlt ?? "", imageFile: null,
       durationMinutes: step.durationMinutes == null ? "" : String(step.durationMinutes),
+      ...(step.outputs !== undefined ? {outputs:step.outputs} : {}),
+      ...(step.outputUsages !== undefined ? {outputUsages:step.outputUsages.map(u=>({outputKey:u.outputKey,quantity:inputToOutputQuantity(u.quantity)}))} : {}),
       ingredients: (step.ingredients ?? []).map((usage) => ({
         ingredientKey: usage.ingredientKey, fraction: usage.fraction == null ? "" : String(usage.fraction),
       })),

@@ -13,6 +13,7 @@ import {
 
 import { useAuth } from "../../providers/AuthProvider";
 import styles from "./BurgerMenu.module.css";
+import CreateRecipeMenu from "./CreateRecipeMenu";
 
 // Основные маршруты приложения.
 const links = [
@@ -182,10 +183,7 @@ export default function BurgerMenu() {
       </Link>
 
       <div className={styles.headerActions}>
-        <Link className={styles.createLink} href={status === "guest" ? "/auth/login" : "/recipes/new"} aria-label="Создать рецепт" title="Создать рецепт">
-          <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20H4V4h12M14 6l4 4M10 14l-1 5 5-1 8-8-4-4Z"/></svg>
-          <span>Создать</span>
-        </Link>
+        <CreateRecipeMenu key={`${pathname}:${status}:${isOpen}`} guest={status === "guest"} disabled={status === "loading" || pending || isOpen}/>
         <button
         ref={triggerRef}
         className={styles.menuButton}

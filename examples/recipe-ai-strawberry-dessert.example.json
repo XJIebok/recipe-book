@@ -1,0 +1,154 @@
+{
+"formatVersion": 2,
+"title": "Клубничный десерт",
+"summary": "Нежный желейный десерт из клубничного пюре, сметаны и сгущённого молока. Исходный рецепт рассчитан на 4–6 порций.",
+"cuisine": "HOME_STYLE",
+"baseServings": 4,
+"cookingTimeMinutes": 250,
+"image": null,
+"imageAlt": null,
+"videoUrl": null,
+"ingredients": [
+{
+"key": "strawberry-main",
+"ingredientId": "strawberry",
+"quantity": {
+"type": "exact",
+"amount": 350,
+"unit": "g"
+}
+},
+{
+"key": "sour-cream",
+"ingredientId": "sour-cream-20",
+"quantity": {
+"type": "exact",
+"amount": 300,
+"unit": "g"
+}
+},
+{
+"key": "condensed-milk",
+"ingredientId": "condensed-milk",
+"quantity": {
+"type": "exact",
+"amount": 150,
+"unit": "g"
+}
+},
+{
+"key": "gelatin",
+"ingredientId": "powdered-gelatin",
+"quantity": {
+"type": "exact",
+"amount": 12,
+"unit": "g"
+}
+},
+{
+"key": "water",
+"ingredientId": "water",
+"quantity": {
+"type": "exact",
+"amount": 60,
+"unit": "g"
+}
+},
+{
+"key": "strawberry-garnish",
+"ingredientId": "strawberry",
+"quantity": {
+"type": "qualitative",
+"value": "for-serving"
+}
+}
+],
+"steps": [
+{
+"description": "Клубнику взбить в блендере до состояния однородного пюре.",
+"durationMinutes": null,
+"image": null,
+"imageAlt": null,
+"ingredients": [
+{
+"ingredientKey": "strawberry-main",
+"fraction": 1
+}
+],
+"outputs": [
+{
+"key": "strawberry-puree",
+"name": "Клубничное пюре"
+}
+],
+"outputUsages": []
+},
+{
+"description": "Желатин залить холодной водой и дать набухнуть около 5 минут. Подогреть 50 г клубничного пюре практически до закипания и растворить в нём набухший желатин.",
+"durationMinutes": 5,
+"image": null,
+"imageAlt": null,
+"ingredients": [
+{
+"ingredientKey": "gelatin",
+"fraction": 1
+},
+{
+"ingredientKey": "water",
+"fraction": 1
+}
+],
+"outputs": [
+{
+"key": "gelatin-strawberry-mass",
+"name": "Желатиново-клубничная масса"
+}
+],
+"outputUsages": [
+{
+"outputKey": "strawberry-puree",
+"quantity": {
+"type": "exact",
+"amount": 50,
+"unit": "g"
+}
+}
+]
+},
+{
+"description": "Соединить в миске сметану, оставшееся клубничное пюре и сгущённое молоко, перемешать венчиком. Добавить желатиново-клубничную массу и снова перемешать. Разлить по формам или стаканам и отправить в холодильник на 4–6 часов до полной стабилизации. При подаче по желанию украсить клубникой.",
+"durationMinutes": 240,
+"image": null,
+"imageAlt": null,
+"ingredients": [
+{
+"ingredientKey": "sour-cream",
+"fraction": 1
+},
+{
+"ingredientKey": "condensed-milk",
+"fraction": 1
+},
+{
+"ingredientKey": "strawberry-garnish",
+"fraction": null
+}
+],
+"outputs": [],
+"outputUsages": [
+{
+"outputKey": "strawberry-puree",
+"quantity": {
+"type": "remaining"
+}
+},
+{
+"outputKey": "gelatin-strawberry-mass",
+"quantity": {
+"type": "remaining"
+}
+}
+]
+}
+]
+}

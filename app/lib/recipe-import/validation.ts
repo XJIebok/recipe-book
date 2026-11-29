@@ -42,7 +42,7 @@ const qualitativeQuantity = z.object({
   value: z.enum(QUALITATIVE_UNITS),
 }).strict();
 
-const quantitySchema = z.union([
+export const quantitySchema = z.union([
   exactQuantity,
   rangeQuantity,
   qualitativeQuantity,
@@ -70,16 +70,28 @@ const stepUsageSchema = z.object({
   fraction: stepFractionSchema.nullable().optional(),
 }).strict();
 
+export const outputNameSchema = z.string().trim().min(1, "Введите название заготовки").max(150).refine(value => !value.includes("\u0000"), "Недопустимый символ в названии");
+export const outputSchema = z.object({ key: localKey, name: outputNameSchema }).strict();
+export const outputQuantitySchema = z.union([
+  exactQuantity, rangeQuantity, qualitativeQuantity,
+  z.object({ type: z.literal("fraction"), fraction: stepFractionSchema }).strict(),
+  z.object({ type: z.literal("remaining") }).strict(),
+  z.object({ type: z.literal("unspecified") }).strict(),
+]);
+export const outputUsageSchema = z.object({ outputKey: localKey, quantity: outputQuantitySchema }).strict();
+
 export const recipeStepSchema = z.object({
   description: z.string().trim().min(1).max(10_000),
   image: optionalText(2048),
   imageAlt: optionalText(1000),
   durationMinutes: z.number().int().nonnegative().max(2_147_483_647).nullable().optional(),
   ingredients: z.array(stepUsageSchema).max(500).optional(),
+  outputs: z.array(outputSchema).max(500).optional(),
+  outputUsages: z.array(outputUsageSchema).max(500).optional(),
 }).strict();
 
 export const recipeImportSchema = z.object({
-  formatVersion: z.literal(1),
+  formatVersion: z.union([z.literal(1), z.literal(2)]),
   title: z.string().trim().min(2).max(200),
   summary: z.string().trim().min(1).max(10_000),
   cuisine: z.enum(CUISINES).nullable().optional(),
@@ -122,7 +134,25 @@ export const recipeImportSchema = z.object({
     seenMeasurements.add(signature);
   });
 
+  const outputPositions = new Map<string, number>();
   recipe.steps.forEach((step, stepIndex) => {
+    if (recipe.formatVersion === 1 && (step.outputs !== undefined || step.outputUsages !== undefined)) {
+      context.addIssue({ code: "custom", path: ["steps", stepIndex], message: "Заготовки требуют formatVersion: 2." });
+    }
+    (step.outputs ?? []).forEach((output, outputIndex) => {
+      if (outputPositions.has(output.key)) context.addIssue({code: "custom", path: ["steps", stepIndex, "outputs", outputIndex, "key"], message: "Повторяется ключ заготовки."});
+      else outputPositions.set(output.key, stepIndex);
+    });
+  });
+  recipe.steps.forEach((step, stepIndex) => {
+    const usedOutputs = new Set<string>();
+    (step.outputUsages ?? []).forEach((usage, usageIndex) => {
+      const path = ["steps", stepIndex, "outputUsages", usageIndex, "outputKey"];
+      const source = outputPositions.get(usage.outputKey);
+      if (source === undefined || source >= stepIndex) context.addIssue({code:"custom",path,message:source === undefined ? "Заготовка не найдена." : "Заготовка должна быть получена на предыдущем шаге."});
+      if (usedOutputs.has(usage.outputKey)) context.addIssue({code:"custom",path,message:"Заготовка дважды указана на одном шаге."});
+      usedOutputs.add(usage.outputKey);
+    });
     const usedKeys = new Set<string>();
     (step.ingredients ?? []).forEach((usage, usageIndex) => {
       const path = ["steps", stepIndex, "ingredients", usageIndex];

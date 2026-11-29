@@ -34,6 +34,11 @@ export type StepIngredientUsageDTO = {
   fraction: number | null;
 };
 
+// Заготовка не имеет собственного измеренного выхода.
+export type PreparationUsageAmount = IngredientQuantity | { type: "fraction"; fraction: number } | { type: "remaining" } | { type: "unspecified" };
+export type StepOutputDTO = { id: number; name: string };
+export type StepOutputUsageDTO = { outputId: number; quantity: PreparationUsageAmount };
+
 export type RecipeStepDTO = {
   id: number;
   position: number;
@@ -42,6 +47,8 @@ export type RecipeStepDTO = {
   imageAlt: string | null;
   durationMinutes: number | null;
   ingredients: StepIngredientUsageDTO[];
+  outputs?: StepOutputDTO[];
+  outputUsages?: StepOutputUsageDTO[];
 };
 
 export type RecipeDetailsDTO = RecipeCardDTO & {

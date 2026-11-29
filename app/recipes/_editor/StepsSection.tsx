@@ -11,6 +11,10 @@ import { ingredientQuantityText, type EditorUnits } from "../../lib/recipe-edito
 import { amountToPercent, draftUsageFraction, usagePercentText } from "../../lib/recipe-editor/step-fractions";
 import { emptyDraftStep, fractionTotals, stepIssues, usageQuantityText, validIngredientQuantity } from "../../lib/recipe-editor/steps";
 import { stepFractionSchema } from "../../lib/recipe-import/validation";
+import { outputIndex } from "../../lib/recipe-editor/preparations";
+import { preparationIssues } from "../../lib/recipe-editor/preparation-validation";
+import OutputUsageRow from "./OutputUsageRow";
+import UsageCard from "./UsageCard";
 import styles from "./RecipeEditor.module.css";
 import layout from "./StepsSection.module.css";
 
@@ -48,15 +52,12 @@ function UsageRow({ usage, item, name, stepKey, units, change }: { usage: DraftS
   const fraction = draftUsageFraction(usage);
   const invalid = fraction !== null && !stepFractionSchema.safeParse(fraction).success;
   const setPercent = (percent: string) => change({ type: "step-usage-percent", key: stepKey, ingredientKey: usage.ingredientKey, percent });
-  return <li className={layout.usageRow} id={`${id}-card`} tabIndex={-1}>
-    <div className={layout.usageHeader}>
-      <div><strong>{name}</strong>{item && item.quantity.type !== "qualitative" && <p className={styles.meta}>Всего: {ingredientQuantityText(item.quantity, units)}</p>}</div>
-      <button type="button" className={`${styles.iconButton} ${styles.removeIcon}`} title="Убрать из шага" aria-label={`Убрать ${name} из шага`} onClick={() => {
-        // Возвращаем фокус на список добавления в пределах того же шага.
-        document.getElementById(`step-add-usage-${stepKey}`)?.focus();
-        change({ type: "step-usage-remove", key: stepKey, ingredientKey: usage.ingredientKey });
-      }}>×</button>
-    </div>
+  const summary = item ? usageQuantityText(item,usage,units) : "Позиция отсутствует";
+  return <UsageCard id={`${id}-card`} name={name} summary={summary} invalid={invalid||!item} onRemove={()=>{
+    document.getElementById(`step-add-usage-${stepKey}`)?.focus();
+    change({type:"step-usage-remove",key:stepKey,ingredientKey:usage.ingredientKey});
+  }}>
+    {item && item.quantity.type!=="qualitative" && <p className={styles.meta}>Всего: {ingredientQuantityText(item.quantity,units)}</p>}
     {!item ? <p className={styles.error}>Позиция состава отсутствует. Уберите эту связь.</p> : item.quantity.type === "qualitative" ?
       <p className={styles.meta}>{ingredientQuantityText(item.quantity, units)}</p> : <div className={styles.fields}>
         <label htmlFor={id}>Доля, %</label>
@@ -72,7 +73,7 @@ function UsageRow({ usage, item, name, stepKey, units, change }: { usage: DraftS
         {item.quantity.type === "range" && <p className={styles.meta}>Процент применяется к обеим границам диапазона.</p>}
         {item.quantity.type === "exact" && <AmountCalculator key={`${item.ingredientId}-${item.quantity.amount}-${item.quantity.unit}`} item={item} units={units} onApply={setPercent} />}
       </div>}
-  </li>;
+  </UsageCard>;
 }
 
 function StepCard({ step, index, draft, names, units, change, issues, register, onRemove, onMove }: {
@@ -84,6 +85,8 @@ function StepCard({ step, index, draft, names, units, change, issues, register, 
     const item = draft.ingredients.find((entry) => entry.key === key);
     return item ? names.get(item.ingredientId) ?? (item.ingredientId || "Не выбран") : "Отсутствующая позиция";
   };
+  const sources=outputIndex(draft);
+  const availableOutputs=[...sources.values()].filter(s=>s.index<index&&s.output.name.trim()&&!(step.outputUsages??[]).some(u=>u.outputKey===s.output.key));
   const available = draft.ingredients.filter((item) => names.has(item.ingredientId) && !step.ingredients.some((usage) => usage.ingredientKey === item.key));
   return <li className={styles.ingredientRow}>
     <div className={styles.cardHeader}>
@@ -105,20 +108,39 @@ function StepCard({ step, index, draft, names, units, change, issues, register, 
         <input id={`${id}-duration`} inputMode="numeric" value={step.durationMinutes} onChange={(e) => change({ type: "step-patch", key: step.key, patch: { durationMinutes: e.target.value } })} placeholder="Не указано" />
       </div>
     </div>
-    <h4 className={layout.usageHeading}>Ингредиенты на этом шаге</h4>
-    {step.ingredients.length === 0 && <p className={styles.meta}>Пока нет привязанных ингредиентов. Шаг может не требовать продуктов.</p>}
+    <h4 className={layout.usageHeading}>Ингредиенты и заготовки на этом шаге</h4>
+    {step.ingredients.length === 0 && !step.outputUsages?.length && <p className={styles.meta}>Пока нет привязанных продуктов. Шаг может не требовать продуктов.</p>}
     <ul className={layout.usageList}>
-      {step.ingredients.map((usage, i) => <UsageRow key={`${usage.ingredientKey}-${i}`} usage={usage} item={draft.ingredients.find((item) => item.key === usage.ingredientKey)} name={labelFor(usage.ingredientKey)} stepKey={step.key} units={units} change={change} />)}
+      {step.ingredients.map(usage => <UsageRow key={`ingredient:${usage.ingredientKey}`} usage={usage} item={draft.ingredients.find((item) => item.key === usage.ingredientKey)} name={labelFor(usage.ingredientKey)} stepKey={step.key} units={units} change={change} />)}
+      {(step.outputUsages??[]).map(usage=><OutputUsageRow key={`output:${usage.outputKey}`} usage={usage} stepKey={step.key} source={sources.get(usage.outputKey)} index={index} units={units} change={change}/>)}
     </ul>
     <div className={styles.fields}>
       <label htmlFor={`step-add-usage-${step.key}`}>Добавить позицию из состава</label>
-      <select id={`step-add-usage-${step.key}`} value="" aria-disabled={available.length === 0} onChange={(e) => {
-        if (available.some((item) => item.key === e.target.value)) change({ type: "step-usage-add", key: step.key, ingredientKey: e.target.value });
+      <select id={`step-add-usage-${step.key}`} value="" aria-disabled={!available.length&&!availableOutputs.length} onChange={(e) => {
+        const value=e.target.value;
+        const ingredient=available.find(item=>`ingredient:${item.key}`===value);
+        const output=availableOutputs.find(s=>`output:${s.output.key}`===value);
+        if(ingredient)change({type:"step-usage-add",key:step.key,ingredientKey:ingredient.key});
+        if(output)change({type:"output-usage-add",key:step.key,outputKey:output.output.key});
       }}>
-        <option value="">{available.length ? "Выберите ингредиент" : "Нет доступных позиций"}</option>
-        {available.map((item) => <option key={item.key} value={item.key}>{labelFor(item.key)} · {ingredientQuantityText(item.quantity, units)}</option>)}
+        <option value="">{available.length||availableOutputs.length?"Выберите продукт":"Нет доступных позиций"}</option>
+        {!!available.length&&<optgroup label="Исходные ингредиенты">{available.map(item=><option key={item.key} value={`ingredient:${item.key}`}>{labelFor(item.key)} · {ingredientQuantityText(item.quantity,units)}</option>)}</optgroup>}
+        {!!availableOutputs.length&&<optgroup label="Заготовки предыдущих шагов">{availableOutputs.map(s=><option key={s.output.key} value={`output:${s.output.key}`}>{s.output.name} · Шаг {s.index+1}</option>)}</optgroup>}
       </select>
       {draft.ingredients.length === 0 && <p className={styles.meta}>Сначала добавьте продукты в раздел «Ингредиенты». Описание шага можно заполнить уже сейчас.</p>}
+    </div>
+    <div className={layout.outputSection}>
+      {!!step.outputs?.length&&<h4 className={layout.usageHeading}>Полученные заготовки</h4>}
+      {(step.outputs??[]).map(output=><div className={layout.outputNameRow} key={output.key}>
+        <div className={styles.fields}><label htmlFor={`output-${step.key}-${output.key}-name`}>Название заготовки</label><input id={`output-${step.key}-${output.key}-name`} value={output.name} maxLength={150} placeholder="Например, клубничное пюре" onChange={e=>change({type:"output-name",key:step.key,outputKey:output.key,name:e.target.value})}/></div>
+        <button type="button" className={`${styles.iconButton} ${styles.removeIcon}`} aria-label={`Удалить заготовку ${output.name||"без названия"}`} onClick={()=>{
+          const count=draft.steps.reduce((n,s)=>n+(s.outputUsages??[]).filter(u=>u.outputKey===output.key).length,0);
+          if(count&&!window.confirm(`Удалить заготовку «${output.name}» и связанные позиции (${count})?`))return;
+          document.getElementById(`add-output-${step.key}`)?.focus();change({type:"output-remove",key:step.key,outputKey:output.key});
+        }}>×</button>
+      </div>)}
+      <button id={`add-output-${step.key}`} type="button" className="secondary-button" disabled={(step.outputs?.length??0)>=500} onClick={()=>change({type:"output-add",key:step.key,output:{key:`output-${makeKey()}`,name:""}})}>+ Добавить заготовку</button>
+      {!!step.outputs?.length&&<p className={styles.meta}>Укажите только название. Количество расхода задаётся на последующих шагах.</p>}
     </div>
     {issues && <ul className={styles.ingredientIssues}>{issues.map((message) => <li key={message}>{message}</li>)}</ul>}
   </li>;
@@ -126,7 +148,12 @@ function StepCard({ step, index, draft, names, units, change, issues, register, 
 
 export default function StepsSection({ draft, ingredients, units, change }: Props) {
   const names = useMemo(() => new Map(ingredients.map((item) => [item.id, item.name])), [ingredients]);
-  const issues = useMemo(() => stepIssues(draft), [draft]);
+  const issues = useMemo(() => {
+    const result=stepIssues(draft);
+    for(const issue of preparationIssues(draft,units))if(issue.level==="error")result.set(issue.stepKey,[...(result.get(issue.stepKey)??[]),issue.message]);
+    for(const [key,messages] of result)result.set(key,[...new Set(messages)]);
+    return result;
+  },[draft,units]);
   const totals = useMemo(() => fractionTotals(draft), [draft]);
   const textareas = useRef(new Map<string, HTMLTextAreaElement>());
   const addRef = useRef<HTMLButtonElement>(null);
@@ -141,7 +168,7 @@ export default function StepsSection({ draft, ingredients, units, change }: Prop
     change({ type: "step-add", step: emptyDraftStep(key) });
   }
   return <div className={styles.ingredientEditor}>
-    <p className={styles.meta}>Шаги можно менять местами. Проценты относятся ко всему количеству выбранной позиции состава, а не к остатку. Пустой процент означает использование без указания расхода.</p>
+    <p className={styles.meta}>Шаги можно менять местами. Заготовки доступны только после создающего шага. Проценты относятся к первоначальному количеству, а не к остатку. Карточки расхода можно свернуть.</p>
     <p role="status" className={styles.meta}>Шагов: {draft.steps.length}. {issues.size ? `Требуют проверки: ${issues.size}.` : ""}</p>
     {draft.steps.length === 0 && <p>Добавьте первый шаг приготовления.</p>}
     <ol className={styles.ingredientRows}>
@@ -149,7 +176,9 @@ export default function StepsSection({ draft, ingredients, units, change }: Prop
         register={(node) => { if (node) textareas.current.set(step.key, node); else textareas.current.delete(step.key); }}
         onMove={(direction) => { textareas.current.get(step.key)?.focus(); change({ type: "step-move", key: step.key, direction }); }}
         onRemove={() => {
-          if (!window.confirm(`Удалить шаг ${index + 1} и его связи с ингредиентами? Сам состав рецепта сохранится.`)) return;
+          const keys=new Set((step.outputs??[]).map(o=>o.key));
+          const count=draft.steps.reduce((n,s)=>n+(s.outputUsages??[]).filter(u=>keys.has(u.outputKey)).length,0);
+          if (!window.confirm(`Удалить шаг ${index + 1} и его связи с продуктами? Сам исходный состав сохранится.${keys.size?` Заготовок будет удалено: ${keys.size}, зависимых связей: ${count}.`:""}`)) return;
           const neighbor = draft.steps[index + 1] ?? draft.steps[index - 1];
           if (neighbor) textareas.current.get(neighbor.key)?.focus(); else addRef.current?.focus();
           change({ type: "step-remove", key: step.key });

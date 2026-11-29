@@ -165,10 +165,15 @@ export async function saveRecipe(
       }
 
       const requiredUnits = new Set(input.ingredients.map((item) => normalizedQuantity(item).unitCode));
+      for (const step of input.steps) for (const usage of step.outputUsages ?? []) {
+        const q = usage.quantity;
+        if (q.type === "exact" || q.type === "range") requiredUnits.add(q.unit);
+        else if (q.type === "qualitative") requiredUnits.add(q.value);
+      }
       for (const code of requiredUnits) {
         const existingUnit = await tx.measurementUnit.findUnique({ where: { code } });
         if (!existingUnit) {
-          throw new Error(`Единица ${code} отсутствует в MeasurementUnit. Сначала запустите seed справочников.`);
+          throw new RecipeWriteError(400, `Единица ${code} отсутствует в справочнике. Выберите другую.`);
         }
       }
 
@@ -208,6 +213,7 @@ export async function saveRecipe(
         ingredientIds.set(item.key, association.id);
       }
 
+      const outputIds = new Map<string, number>();
       for (const [index, step] of input.steps.entries()) {
         const createdStep = await tx.recipeStep.create({
           data: {
@@ -221,6 +227,22 @@ export async function saveRecipe(
           select: { id: true },
         });
 
+        for (const usage of step.outputUsages ?? []) {
+          const outputId = outputIds.get(usage.outputKey);
+          if (outputId === undefined) throw new RecipeWriteError(400, "Заготовка не найдена на предыдущих шагах.");
+          const q = usage.quantity;
+          const kind = q.type === "fraction" ? "FRACTION" : q.type === "exact" ? "EXACT" : q.type === "range" ? "RANGE" : q.type === "qualitative" ? "QUALITATIVE" : q.type === "remaining" ? "REMAINING" : "UNSPECIFIED";
+          await tx.stepOutputUsage.create({data:{recipeId:recipe.id,stepId:createdStep.id,outputId,kind,
+            fraction:q.type==="fraction"?q.fraction.toFixed(6):null,
+            amount:q.type==="exact"?q.amount.toFixed(3):q.type==="range"?q.min.toFixed(3):null,
+            maxAmount:q.type==="range"?q.max.toFixed(3):null,
+            unitCode:q.type==="exact"||q.type==="range"?q.unit:q.type==="qualitative"?q.value:null,
+          }});
+        }
+        for (const output of step.outputs ?? []) {
+          const saved=await tx.stepOutput.create({data:{recipeId:recipe.id,stepId:createdStep.id,name:output.name},select:{id:true}});
+          outputIds.set(output.key,saved.id);
+        }
         for (const usage of step.ingredients ?? []) {
           const recipeIngredientId = ingredientIds.get(usage.ingredientKey);
           if (recipeIngredientId === undefined) {

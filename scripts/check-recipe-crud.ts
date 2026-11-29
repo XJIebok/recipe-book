@@ -79,7 +79,14 @@ async function main() {
   await call("/api/recipes", 400, "POST", a.cookie, { ...input, image: "https://example.test/photo.png" });
   await call("/api/recipes", 400, "POST", a.cookie, { ...input, videoUrl: "javascript:alert(1)" });
   await call("/api/recipes", 403, "POST", a.cookie, input, { "Sec-Fetch-Site": "cross-site" });
-  const first = (await call("/api/recipes", 201, "POST", a.cookie, input)).payload.recipe as Saved;
+  const prepared = { ...input, formatVersion: 2, steps: [
+    {...input.steps[0], outputs:[{key:"broth",name:"Овощной отвар"}]},
+    {...input.steps[1], outputUsages:[{outputKey:"broth",quantity:{type:"exact",amount:100,unit:"ml"}}]},
+    {description:"Добавить остаток",outputUsages:[{outputKey:"broth",quantity:{type:"remaining"}}]},
+  ]};
+  await call("/api/recipes", 400, "POST", a.cookie, {...prepared,steps:[prepared.steps[1],prepared.steps[0],prepared.steps[2]]});
+  await call("/api/recipes", 400, "POST", a.cookie, {...prepared,formatVersion:1});
+  const first = (await call("/api/recipes", 201, "POST", a.cookie, prepared)).payload.recipe as Saved;
   const second = (await call("/api/recipes", 201, "POST", b.cookie, input)).payload.recipe as Saved;
   assert.notEqual(first.slug, second.slug);
   assert.notEqual(first.id, second.id);
@@ -93,6 +100,17 @@ async function main() {
   assert.equal(before.ingredients.length, 3);
   assert.deepEqual(before.ingredients.map(i => i.quantity.type), ["range", "exact", "qualitative"]);
   assert.equal(before.steps[0].ingredients.find(i => i.recipeIngredientId === before.ingredients[1].id)?.fraction, 0.5);
+  const output=before.steps[0].outputs?.[0];assert.ok(output);
+  assert.deepEqual(before.steps[1].outputUsages,[{outputId:output.id,quantity:{type:"exact",amount:100,unit:"ml"}}]);
+  assert.deepEqual(before.steps[2].outputUsages,[{outputId:output.id,quantity:{type:"remaining"}}]);
+  const otherStep=(await details(`/api/recipes/${second.slug}`)).steps[0];
+  // БД не принимает связи между разными рецептами и использование на создающем шаге.
+  await assert.rejects(prisma.stepOutputUsage.create({data:{recipeId:second.id,stepId:otherStep.id,outputId:output.id,kind:"REMAINING"}}));
+  await assert.rejects(prisma.stepOutputUsage.create({data:{recipeId:first.id,stepId:before.steps[0].id,outputId:output.id,kind:"REMAINING"}}));
+  await assert.rejects(prisma.recipeStep.update({where:{id:before.steps[0].id},data:{position:4}}));
+  await assert.rejects(prisma.stepOutputUsage.update({where:{stepId_outputId:{stepId:before.steps[1].id,outputId:output.id}},data:{amount:0}}));
+  await call(path,400,"PUT",a.cookie,{...prepared,steps:[prepared.steps[1],prepared.steps[0],prepared.steps[2]]});
+  assert.deepEqual(await details(path),before);
   await call(path, 403, "PUT", b.cookie, input);
   await call(path, 403, "DELETE", b.cookie);
   await call(`/api/favorites/${first.id}`, 201, "POST", b.cookie);
@@ -112,6 +130,8 @@ async function main() {
   assert.equal(after.isFavorite, true);
   assert.equal(after.ingredients.length, 1);
   assert.equal(after.steps.length, 1);
+  assert.equal(await prisma.stepOutput.count({where:{recipeId:first.id}}),0);
+  assert.equal(await prisma.stepOutputUsage.count({where:{recipeId:first.id}}),0);
   assert.equal(after.steps[0].ingredients[0].recipeIngredientId, after.ingredients[0].id);
   assert.equal((await details(`/api/recipes/${second.slug}`)).ingredients.length, 3);
   assert.ok((await list("favorites", b.cookie)).some(r => r.id === first.id));
@@ -123,6 +143,8 @@ async function main() {
   assert.equal(await prisma.recipeIngredient.count({ where: { recipeId: first.id } }), 0);
   assert.equal(await prisma.recipeStep.count({ where: { recipeId: first.id } }), 0);
   assert.equal(await prisma.stepIngredientUsage.count({ where: { recipeId: first.id } }), 0);
+  assert.equal(await prisma.stepOutput.count({where:{recipeId:first.id}}),0);
+  assert.equal(await prisma.stepOutputUsage.count({where:{recipeId:first.id}}),0);
   assert.ok(await prisma.recipe.findUnique({ where: { id: second.id } }));
   await call(`/api/recipes/${second.slug}`, 200, "DELETE", b.cookie);
   console.log("Все сценарии CRUD пройдены.");

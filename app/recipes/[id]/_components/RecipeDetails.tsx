@@ -9,6 +9,7 @@ import type { RecipeViewData, ViewIngredient } from "../../../types/recipe-view"
 import {
   createInitialQuantities,
   getStepQuantity,
+  scaleQuantity,
   recalculateRecipe,
   type RecipeQuantities,
 } from "../../../lib/recipe-calculations";
@@ -127,6 +128,12 @@ function formatQuantity(quantity: IngredientQuantity): string {
   )} ${unit}`;
 }
 
+function formatOutputNumber(value:number):string {
+  if(value>0&&value<0.001)return "< 0,001";
+  const formatted=new Intl.NumberFormat("ru-RU",{maximumFractionDigits:3}).format(value);
+  return Math.abs(value-Math.round(value*1000)/1000)>1e-10?`≈ ${formatted}`:formatted;
+}
+
 // Сравнение исходного и текущего количества, чтобы определить,
 // изменялся ли пользователем ингредиент
 function quantityChanged(
@@ -178,6 +185,8 @@ export default function RecipeDetails({
   const [currentServings, setCurrentServings] =
     useState(recipe.baseServings);
 
+  const outputNames = new Map(recipe.steps.flatMap(step=>(step.outputs??[]).map(output=>[output.id,output.name] as const)));
+  const outputFactor = recipe.baseServings && currentServings !== null ? currentServings / recipe.baseServings : 1;
   // Хранение id ингредиента, для которого открыто меню действий
   const [openMenuId, setOpenMenuId] =
     useState<number | null>(null);
@@ -299,7 +308,14 @@ export default function RecipeDetails({
 
     // Масштабируем текущие количества и порции локально, без HTTP-запросов.
     const next = currentServings === null || recipe.ingredients.some(item => item.quantity === null) ? null : recalculateRecipe(quantities, currentServings, ingredient.id, newAmount);
-    if (!next) {
+    const nextFactor = next && recipe.baseServings ? next.servings / recipe.baseServings : 1;
+    const outputAmountsFit = Number.isFinite(nextFactor) && nextFactor > 0 && recipe.steps.every(step => (step.outputUsages ?? []).every(usage => {
+      const q = usage.quantity;
+      if(q.type === "exact") return Number.isFinite(q.amount * nextFactor) && q.amount * nextFactor > 0;
+      if(q.type === "range") return Number.isFinite(q.max * nextFactor) && q.min * nextFactor > 0 && q.max * nextFactor > q.min * nextFactor;
+      return true;
+    }));
+    if (!next || !outputAmountsFit) {
       setEditing({ ...editing, error: "Невозможно выполнить пересчёт с таким количеством." });
       return;
     }
@@ -581,6 +597,20 @@ export default function RecipeDetails({
                   })}
                 </ul>
               ) : null}
+              {!!step.outputUsages?.length && <ul className={styles.stepIngredients}>
+                {step.outputUsages.map(usage=>{
+                  const q=usage.quantity;
+                  let amount="";
+                  if(q.type==="fraction")amount=`${new Intl.NumberFormat("ru-RU",{maximumFractionDigits:4}).format(q.fraction*100)}%`;
+                  else if(q.type==="remaining")amount="весь остаток";
+                  else if(q.type!=="unspecified") {
+                    const scaled=scaleQuantity(q,outputFactor);
+                    amount=scaled.type==="qualitative"?formatQuantity(scaled):scaled.type==="exact"?`${formatOutputNumber(scaled.amount)} ${unitLabels[scaled.unit]}`:`${formatOutputNumber(scaled.min)}–${formatOutputNumber(scaled.max)} ${unitLabels[scaled.unit]}`;
+                  }
+                  return <li key={usage.outputId}>{outputNames.get(usage.outputId)??"Заготовка"}{amount?` · ${amount}`:""} <small>(заготовка)</small></li>;
+                })}
+              </ul>}
+              {!!step.outputs?.length && <div><strong>Полученные заготовки</strong><ul className={styles.stepIngredients}>{step.outputs.map(output=><li key={output.id}>{output.name}</li>)}</ul></div>}
             </li>
           ))}
         </ol>
