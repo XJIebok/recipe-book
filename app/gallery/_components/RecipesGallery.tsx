@@ -1,9 +1,7 @@
 "use client";
 
-import Image from "next/image";
-import { uploadedImageFilename } from "../../lib/recipe-images/paths";
+import RecipeCard from "../../ui/RecipeCard/RecipeCard";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CUISINE_LABELS } from "../../data/cuisines";
 import { foodPlaces, recipePlaces } from "../../data/foodPlaces";
 import { fetchRecipeCards, setRecipeFavorite, RecipeApiError, recipeErrorMessage } from "../../lib/recipe-api";
 import { useAuth } from "../../providers/AuthProvider";
@@ -107,42 +105,10 @@ function GalleryContent() {
       ) : (
         <div className={styles.grid}>
           {recipes.map((recipe) => (
-            <button
-              key={recipe.id}
-              type="button"
-              className={styles.card}
-              aria-haspopup="dialog"
-              onClick={(event) => {
-                selectedButtonRef.current = event.currentTarget;
-                setSelectedId(recipe.id);
-              }}
-            >
-              <span className={styles.imageWrap}>
-                {recipe.image ? (
-                  <Image
-                    src={recipe.image}
-                    unoptimized={Boolean(uploadedImageFilename(recipe.image))}
-                    alt={recipe.imageAlt || recipe.title}
-                    fill
-                    sizes="(max-width: 530px) calc(100vw - 24px), (max-width: 790px) calc(50vw - 24px), 300px"
-                    loading={recipe.slug === "pancakes" ? "eager" : "lazy"}
-                    className={styles.image}
-                  />
-                ) : (
-                  <span className={styles.placeholder}>Фото пока отсутствует</span>
-                )}
-              </span>
-              <span className={styles.cardContent}>
-                <span className={styles.cardTitle}>{recipe.title}</span>
-                <span className={styles.description}>{recipe.summary}</span>
-                <span className={styles.meta}>
-                  {recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Кухня не указана"} · {recipe.cookingTimeMinutes} мин.
-                </span>
-                {user && recipe.isFavorite ? (
-                  <span className={styles.favoriteMark}>★ В избранном</span>
-                ) : null}
-              </span>
-            </button>
+            <RecipeCard key={recipe.id} recipe={recipe} showFavorite={Boolean(user)} onOpen={(event) => {
+              selectedButtonRef.current = event.currentTarget;
+              setSelectedId(recipe.id);
+            }}/>
           ))}
         </div>
       )}

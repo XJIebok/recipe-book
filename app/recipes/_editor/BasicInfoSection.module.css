@@ -1,0 +1,5 @@
+.basicGrid { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); align-items: end; gap: 12px; }
+@media (max-width: 600px) {
+  .basicGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .cuisine { grid-column: 1 / -1; }
+}

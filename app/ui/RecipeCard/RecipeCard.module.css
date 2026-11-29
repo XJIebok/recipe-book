@@ -1,0 +1,15 @@
+.card { position: relative; display: flex; flex-direction: column; min-width: 0; border: 1px solid #d8cfc5; border-radius: 12px; background: #fff; box-shadow: 0 3px 12px rgb(47 42 37 / 8%); }
+.open { display: flex; flex: 1; flex-direction: column; width: 100%; min-width: 0; padding: 0; overflow: hidden; border: 0; border-radius: 11px; background: transparent; color: #2f2a25; font: inherit; text-decoration: none; text-align: left; cursor: pointer; }
+.open:focus-visible, .actions :is(button,a):focus-visible, .footer button:focus-visible { outline: 3px solid #8b4a2f; outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .open:hover { background: #faf5ef; } }
+.imageWrap { display: block; position: relative; width: 100%; aspect-ratio: 3 / 2; overflow: hidden; background: #eee5dc; }
+.image { object-fit: cover; }
+.placeholder { display: grid; place-items: center; height: 100%; padding: 14px; text-align: center; color: #665b52; font-size: 14px; }
+.content { display: flex; flex: 1; flex-direction: column; gap: 10px; width: 100%; min-width: 0; padding: 16px; overflow-wrap: anywhere; }
+.title { font-size: 18px; font-weight: 700; line-height: 1.4; }
+.description { font-size: 14px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.meta { margin-top: auto; padding-top: 6px; color: #8b4a2f; font-size: 13px; font-weight: 700; }
+.favorite { align-self: flex-start; border-radius: 6px; padding: 5px 8px; background: #f0e3d9; color: #8b4a2f; font-size: 13px; font-weight: 700; }
+.actions { position: absolute; top: 8px; right: 8px; z-index: 2; }
+.card:has(.actions [aria-expanded="true"]) { z-index: 3; }
+.footer { padding: 0 16px 16px; overflow-wrap: anywhere; }

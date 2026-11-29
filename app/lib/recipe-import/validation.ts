@@ -169,7 +169,7 @@ export function parseRecipeImport(data: unknown): RecipeImportInput {
 
 // Дополнительная граница доверия для публикации через веб-API.
 // Локальный seed/CLI остаются совместимыми. Разрешены статические и загруженные фотографии.
-export function validatePublicMedia(recipe: RecipeImportInput): void {
+export function validatePublicMedia(recipe: unknown): void {
   z.object({
     image: publicImage,
     videoUrl: publicVideo,

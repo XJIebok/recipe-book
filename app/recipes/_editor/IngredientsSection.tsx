@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DraftIngredient, DraftQuantity, RecipeDraft } from "../../types/recipe-draft";
 import type { IngredientOptionDTO, MeasurementUnitOptionDTO } from "../../types/recipes";
 import type { EditorAction } from "../../lib/recipe-editor/reducer";
 import { changeQuantityType, defaultQuantity, editorUnitOptions, ingredientIssues, type EditorUnits } from "../../lib/recipe-editor/ingredients";
-import { SingleIngredientPicker } from "../../ui/IngredientPicker/IngredientPicker";
+import IngredientSelectDialog from "./IngredientSelectDialog";
+import layout from "./IngredientsSection.module.css";
 import styles from "./RecipeEditor.module.css";
 
 type Props = { draft: RecipeDraft; ingredients: IngredientOptionDTO[]; units: MeasurementUnitOptionDTO[]; change: (action: EditorAction) => void };
@@ -15,21 +16,23 @@ function makeKey() {
   return `ingredient-${Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
 
-function QuantityFields({ quantity, units, onChange }: { quantity: DraftQuantity; units: EditorUnits; onChange: (quantity: DraftQuantity) => void }) {
-  const id = useId();
-  return <div className={styles.fields}>
-    <label htmlFor={`${id}-type`}>Тип количества</label>
-    <select id={`${id}-type`} value={quantity.type} onChange={(e) => {
-      const type = e.target.value;
-      if (type !== "exact" && type !== "range" && type !== "qualitative") return;
-      const next = changeQuantityType(quantity, type, units);
-      if (next) onChange(next);
-    }}>
-      <option value="exact" disabled={quantity.type !== "exact" && units.numeric.length === 0}>Точное количество</option>
-      <option value="range" disabled={quantity.type !== "range" && units.numeric.length === 0}>Диапазон</option>
-      <option value="qualitative" disabled={quantity.type !== "qualitative" && units.qualitative.length === 0}>Качественное количество</option>
-    </select>
-    {quantity.type === "qualitative" ? <>
+function QuantityFields({ itemKey, quantity, units, onChange }: { itemKey: string; quantity: DraftQuantity; units: EditorUnits; onChange: (quantity: DraftQuantity) => void }) {
+  const id = `ingredient-${itemKey}`;
+  return <div className={layout.quantityLayout}>
+    <div className={styles.fields}>
+      <label htmlFor={`${id}-type`}>Тип количества</label>
+      <select id={`${id}-type`} value={quantity.type} onChange={(e) => {
+        const type = e.target.value;
+        if (type !== "exact" && type !== "range" && type !== "qualitative") return;
+        const next = changeQuantityType(quantity, type, units);
+        if (next) onChange(next);
+      }}>
+        <option value="exact" disabled={quantity.type !== "exact" && units.numeric.length === 0}>Точное количество</option>
+        <option value="range" disabled={quantity.type !== "range" && units.numeric.length === 0}>Диапазон</option>
+        <option value="qualitative" disabled={quantity.type !== "qualitative" && units.qualitative.length === 0}>Качественное количество</option>
+      </select>
+    </div>
+    {quantity.type === "qualitative" ? <div className={styles.fields}>
       <label htmlFor={`${id}-value`}>Как используется</label>
       <select id={`${id}-value`} value={quantity.value} onChange={(e) => {
         const value = units.qualitative.find((item) => item.code === e.target.value)?.code;
@@ -38,7 +41,7 @@ function QuantityFields({ quantity, units, onChange }: { quantity: DraftQuantity
         {!units.qualitative.some((item) => item.code === quantity.value) && <option value={quantity.value} disabled>{quantity.value} (нет в справочнике)</option>}
         {units.qualitative.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
       </select>
-    </> : <div className={styles.quantityGrid}>
+    </div> : <div className={`${layout.quantityGrid} ${quantity.type === "range" ? layout.rangeGrid : ""}`}>
       {quantity.type === "exact" ? <div className={styles.fields}>
         <label htmlFor={`${id}-amount`}>Количество</label>
         <input id={`${id}-amount`} inputMode="decimal" placeholder="Например, 200" value={quantity.amount} onChange={(e) => onChange({ ...quantity, amount: e.target.value })} />
@@ -67,9 +70,10 @@ function QuantityFields({ quantity, units, onChange }: { quantity: DraftQuantity
 }
 
 export default function IngredientsSection({ draft, ingredients, units, change }: Props) {
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [picker, setPicker] = useState<{ mode: "add" } | { mode: "edit"; key: string } | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
-  const pickerRef = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<string | null>(null);
+  const pickerTrigger = useRef<HTMLButtonElement | null>(null);
   const triggers = useRef(new Map<string, HTMLButtonElement>());
   const options = useMemo(() => editorUnitOptions(units), [units]);
   const names = useMemo(() => new Map(ingredients.map((item) => [item.id, item.name])), [ingredients]);
@@ -77,23 +81,28 @@ export default function IngredientsSection({ draft, ingredients, units, change }
   const initialQuantity = defaultQuantity(options);
   const canAdd = draft.ingredients.length < MAX_INGREDIENTS && ingredients.length > 0 && initialQuantity !== null;
 
-  useEffect(() => { if (openKey !== null) pickerRef.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus(); }, [openKey]);
+  useEffect(() => {
+    if (!picker && pendingFocus.current) {
+      triggers.current.get(pendingFocus.current)?.focus();
+      pendingFocus.current = null;
+    }
+  }, [picker, draft.ingredients]);
 
-  function closePicker(key: string) {
-    setOpenKey(null);
-    triggers.current.get(key)?.focus();
-  }
-  function add() {
-    if (!canAdd || !initialQuantity) return;
-    const key = makeKey();
-    change({ type: "ingredient-add", ingredient: { key, ingredientId: "", quantity: initialQuantity } });
-    setOpenKey(key);
-  }
-  function select(item: DraftIngredient, ingredientId: string) {
-    if (item.ingredientId !== ingredientId && draft.steps.some((step) => step.ingredients.some((usage) => usage.ingredientKey === item.key)) &&
-      !window.confirm("Этот продукт используется в шагах. Заменить его в составе и во всех связанных шагах?")) return;
-    change({ type: "ingredient-select", key: item.key, ingredientId });
-    closePicker(item.key);
+  function select(ingredientId: string) {
+    if (!picker || !names.has(ingredientId)) return;
+    if (picker.mode === "add") {
+      if (!canAdd || !initialQuantity) return;
+      const key = makeKey();
+      pendingFocus.current = key;
+      change({ type: "ingredient-add", ingredient: { key, ingredientId, quantity: initialQuantity } });
+    } else {
+      const item = draft.ingredients.find((entry) => entry.key === picker.key);
+      if (!item) { setPicker(null); return; }
+      if (item.ingredientId !== ingredientId && draft.steps.some((step) => step.ingredients.some((usage) => usage.ingredientKey === item.key)) &&
+        !window.confirm("Этот продукт используется в шагах. Заменить его в составе и во всех связанных шагах?")) return;
+      change({ type: "ingredient-select", key: item.key, ingredientId });
+    }
+    setPicker(null);
   }
   function quantity(item: DraftIngredient, next: DraftQuantity) {
     if (next.type === "qualitative" && item.quantity.type !== "qualitative" && draft.steps.some((step) => step.ingredients.some((usage) => usage.ingredientKey === item.key && usage.fraction !== "")) &&
@@ -105,7 +114,6 @@ export default function IngredientsSection({ draft, ingredients, units, change }
     if (!window.confirm(used ? "Удалить ингредиент и его связи со всеми шагами?" : "Удалить этот ингредиент из черновика?")) return;
     const neighbor = draft.ingredients[index + 1] ?? draft.ingredients[index - 1];
     if (neighbor) triggers.current.get(neighbor.key)?.focus(); else addRef.current?.focus();
-    if (openKey === item.key) setOpenKey(null);
     change({ type: "ingredient-remove", key: item.key });
   }
 
@@ -118,30 +126,31 @@ export default function IngredientsSection({ draft, ingredients, units, change }
     <ol className={styles.ingredientRows}>
       {draft.ingredients.map((item, index) => {
         const name = names.get(item.ingredientId) ?? (item.ingredientId ? `${item.ingredientId} (нет в справочнике)` : "Не выбран");
-        const expanded = openKey === item.key;
         return <li key={item.key} className={styles.ingredientRow}>
-          <div className={styles.ingredientHeader}>
-            <h3>{index + 1}. {name}</h3>
-            <div className={styles.actions}>
-              <button type="button" className="secondary-button" aria-label={`Переместить позицию ${index + 1} вверх`} disabled={index === 0} onClick={() => { triggers.current.get(item.key)?.focus(); change({ type: "ingredient-move", key: item.key, direction: -1 }); }}>↑</button>
-              <button type="button" className="secondary-button" aria-label={`Переместить позицию ${index + 1} вниз`} disabled={index === draft.ingredients.length - 1} onClick={() => { triggers.current.get(item.key)?.focus(); change({ type: "ingredient-move", key: item.key, direction: 1 }); }}>↓</button>
-              <button type="button" className="secondary-button" aria-label={`Удалить позицию ${index + 1}: ${name}`} onClick={() => remove(item, index)}>Удалить</button>
+          <div className={styles.cardHeader}>
+            <div className={layout.productHeading}>
+              <h3>{name}</h3>
+              <button id={`ingredient-${item.key}-product`} type="button" className={layout.editProduct} ref={(node) => { if (node) triggers.current.set(item.key, node); else triggers.current.delete(item.key); }}
+                aria-haspopup="dialog" aria-label={`Изменить продукт: ${name}`} onClick={(event) => { pickerTrigger.current = event.currentTarget; setPicker({ mode: "edit", key: item.key }); }}>
+                {item.ingredientId ? "Изменить" : "Выбрать продукт"}
+              </button>
+            </div>
+            <div className={styles.cardTools}>
+              <div className={styles.moveTools}>
+                <button type="button" className={styles.iconButton} title="Вверх" aria-label={`Переместить ${name} вверх`} disabled={index === 0} onClick={() => { triggers.current.get(item.key)?.focus(); change({ type: "ingredient-move", key: item.key, direction: -1 }); }}>↑</button>
+                <button type="button" className={styles.iconButton} title="Вниз" aria-label={`Переместить ${name} вниз`} disabled={index === draft.ingredients.length - 1} onClick={() => { triggers.current.get(item.key)?.focus(); change({ type: "ingredient-move", key: item.key, direction: 1 }); }}>↓</button>
+              </div>
+              <button type="button" className={`${styles.iconButton} ${styles.removeIcon}`} title="Удалить ингредиент" aria-label={`Удалить позицию: ${name}`} onClick={() => remove(item, index)}>×</button>
             </div>
           </div>
-          <button type="button" className={`secondary-button ${styles.chooseIngredient}`} ref={(node) => { if (node) triggers.current.set(item.key, node); else triggers.current.delete(item.key); }}
-            aria-expanded={expanded} aria-controls={expanded ? `picker-${item.key}` : undefined} onClick={() => expanded ? closePicker(item.key) : setOpenKey(item.key)}>
-            {expanded ? "Закрыть список" : item.ingredientId ? "Изменить продукт" : "Выбрать продукт"}
-          </button>
-          {expanded && <div ref={pickerRef} id={`picker-${item.key}`} className={styles.pickerPanel} onKeyDown={(e) => {
-            if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); closePicker(item.key); }
-          }}><SingleIngredientPicker options={ingredients} value={item.ingredientId} onSelect={(value) => select(item, value)} /></div>}
-          <QuantityFields quantity={item.quantity} units={options} onChange={(value) => quantity(item, value)} />
+          <QuantityFields itemKey={item.key} quantity={item.quantity} units={options} onChange={(value) => quantity(item, value)} />
           {issues.has(item.key) && <ul className={styles.ingredientIssues}>{issues.get(item.key)?.map((message) => <li key={message}>{message}</li>)}</ul>}
         </li>;
       })}
     </ol>
-    <button ref={addRef} type="button" className={styles.primary} disabled={!canAdd} onClick={add}>+ Добавить ингредиент</button>
+    <button id="editor-add-ingredient" ref={addRef} type="button" className={styles.primary} disabled={!canAdd} aria-haspopup="dialog" onClick={(event) => { pickerTrigger.current = event.currentTarget; setPicker({ mode: "add" }); }}>+ Добавить ингредиент</button>
     {draft.ingredients.length >= MAX_INGREDIENTS && <p className={styles.meta}>Достигнут предел в {MAX_INGREDIENTS} позиций.</p>}
+    {picker && <IngredientSelectDialog returnFocusRef={pickerTrigger} options={ingredients} value={picker.mode === "edit" ? draft.ingredients.find((item) => item.key === picker.key)?.ingredientId ?? "" : ""} onSelect={select} onCancel={() => setPicker(null)} />}
     <p className={styles.meta}>Можно оставить поля незаполненными: черновик всё равно сохранится. Одинаковый продукт может быть указан несколько раз с разными количествами.</p>
   </div>;
 }

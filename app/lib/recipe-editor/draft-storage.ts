@@ -52,6 +52,37 @@ export async function listDrafts(ownerId: string): Promise<DraftRecord[]> {
   return records.filter((record) => record.ownerId === ownerId)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
+// Читаем только нужный черновик, не декодируя фотографии остальных.
+export async function readDraft(ownerId: string, id: string): Promise<DraftRecord | null> {
+  const raw = await transaction<unknown>("readonly", (store, done) => {
+    const request = store.get([ownerId, id]);
+    request.onsuccess = () => done(request.result);
+  });
+  return raw === undefined ? null : parseDraftRecord(await decodeDraftRecord(raw));
+}
+
+// Поиск и создание черновика правки атомарны даже в разных вкладках.
+export async function resumeOrCreateEditDraft(candidate: DraftRecord): Promise<DraftRecord> {
+  if (!candidate.targetSlug) throw new Error("Не указан редактируемый рецепт.");
+  const stored = await encodeDraftRecord(candidate);
+  const raw = await transaction<unknown>("readwrite", (store, done) => {
+    const request = store.index("ownerId").openCursor(candidate.ownerId);
+    let latest: { targetSlug: string; updatedAt: number } | undefined;
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (cursor) {
+        const value = cursor.value;
+        if (value.targetSlug === candidate.targetSlug && (!latest || value.updatedAt > latest.updatedAt)) latest = value;
+        cursor.continue();
+      } else if (latest) done(latest);
+      else {
+        const write = store.add(stored);
+        write.onsuccess = () => done(stored);
+      }
+    };
+  });
+  return parseDraftRecord(await decodeDraftRecord(raw));
+}
 export async function createDraft(record: DraftRecord): Promise<void> {
   const stored = await encodeDraftRecord(record);
   return transaction<void>("readwrite", (store, done) => {
@@ -74,6 +105,16 @@ export async function saveDraft(record: DraftRecord, expectedRevision: number): 
         const write = store.put(stored);
         write.onsuccess = () => done(undefined);
       } catch (error) { fail(error); }
+    };
+  });
+}
+// Перед отправкой на сервер проверяем, что запись не удалена и не заменена другой вкладкой.
+export function assertDraftRevision(record: DraftRecord): Promise<void> {
+  return transaction<void>("readonly", (store, done, fail) => {
+    const read = store.get([record.ownerId, record.id]);
+    read.onsuccess = () => {
+      if (!read.result || read.result.revision !== record.revision) { fail(new DraftConflictError()); return; }
+      done(undefined);
     };
   });
 }

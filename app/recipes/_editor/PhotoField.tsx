@@ -5,7 +5,8 @@ import type { DraftMedia } from "../../types/recipe-draft";
 import { isPublicRecipeImage } from "../../lib/recipe-images/paths";
 import { photoFileIssue } from "../../lib/recipe-editor/photo-policy";
 import PhotoCropDialog from "./PhotoCropDialog";
-import styles from "./RecipeEditor.module.css";
+import common from "./RecipeEditor.module.css";
+import styles from "./PhotoField.module.css";
 
 // Object URL живёт только пока компонент смонтирован; в IndexedDB хранятся байты изображения.
 export function PhotoPreview({ media, fallbackAlt }: { media: DraftMedia; fallbackAlt: string }) {
@@ -33,24 +34,25 @@ function PhotoImage({ src, alt }: { src: string; alt: string }) {
 }
 
 type Props = {
+  targetId?: string;
   media: DraftMedia;
   label: string;
   alt: string;
   onChange: (patch: Partial<DraftMedia>) => void;
   validate: (file: Blob) => string | null;
 };
-export default function PhotoField({ media, label, alt, onChange, validate }: Props) {
+export default function PhotoField({ targetId, media, label, alt, onChange, validate }: Props) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<Blob | null>(null);
   const hasPhoto = Boolean(media.imageFile || media.image);
-  function closeCrop() { setPending(null); trigger.current?.focus(); }
+  function closeCrop() { setPending(null); }
   return <div className={styles.photoField}>
     <span className={styles.photoLabel}>{label} <span>(необязательно)</span></span>
     <div className={styles.photoFrame}>
-      <button ref={trigger} type="button" className={styles.photoButton} aria-label={`${hasPhoto ? "Заменить" : "Добавить"}: ${label}`} aria-describedby={hasPhoto ? undefined : `${id}-hint`} onClick={() => input.current?.click()}>
+      <button id={targetId} ref={trigger} type="button" className={styles.photoButton} aria-label={`${hasPhoto ? "Заменить" : "Добавить"}: ${label}`} aria-describedby={hasPhoto ? undefined : `${id}-hint`} onClick={() => input.current?.click()}>
         {hasPhoto ? <><PhotoPreview media={media} fallbackAlt={alt} /><span className={styles.photoOverlay}>Заменить фото</span></> : <>
           <span className={styles.photoPlaceholder}>
             <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21M12 3v6m-3-3h6"/></svg>
@@ -70,8 +72,8 @@ export default function PhotoField({ media, label, alt, onChange, validate }: Pr
       if (issue) { setError(issue); return; }
       setError(""); setPending(file);
     }} />
-    {error && <p role="alert" className={styles.error}>{error}</p>}
-    {pending && <PhotoCropDialog file={pending} onCancel={closeCrop} onApply={(file) => {
+    {error && <p role="alert" className={common.error}>{error}</p>}
+    {pending && <PhotoCropDialog returnFocusRef={trigger} file={pending} onCancel={closeCrop} onApply={(file) => {
       const issue = validate(file);
       if (issue) return issue;
       onChange({ imageFile: file, image: null, imageAlt: "" }); closeCrop(); return null;

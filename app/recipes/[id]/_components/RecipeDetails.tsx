@@ -2,11 +2,10 @@
 // а также локальный пересчёт количества ингредиентов без повторного получения рецепта.
 "use client";
 
-import Image from "next/image";
-import { isPublicRecipeImage, uploadedImageFilename } from "../../../lib/recipe-images/paths";
+import RecipeImage from "../../../ui/RecipeView/RecipeImage";
 import { useEffect, useRef, useState } from "react";
 import type { IngredientQuantity } from "../../../data/recipes";
-import type { RecipeDetailsDTO, RecipeIngredientDTO } from "../../../types/recipes";
+import type { RecipeViewData, ViewIngredient } from "../../../types/recipe-view";
 import {
   createInitialQuantities,
   getStepQuantity,
@@ -17,7 +16,7 @@ import styles from "./RecipeDetails.module.css";
 
 // Описываем данные, которые серверная страница передаёт криентскому компоненту.
 type RecipeDetailsProps = {
-  recipe: RecipeDetailsDTO;
+  recipe: RecipeViewData;
 };
 
 // Определение двух режимов изменения количества:
@@ -57,14 +56,15 @@ const qualitativeLabels = {
 
 // Получение отображаемого названия ингредиента из общего справачника
 function getIngredientName(
-  recipeIngredient: RecipeIngredientDTO,
+  recipeIngredient: ViewIngredient,
 ): string {
   return recipeIngredient.name;
 }
 
 // Форматирование количества порций:
 // целые значения выводятся как число, а заметно дробные как диапазон.
-function formatServings(value: number): string {
+function formatServings(value: number | null): string {
+  if (value === null) return "Не указано";
   const rounded = Math.round(value);
 
   if (Math.abs(value - rounded) < 0.05) {
@@ -130,9 +130,10 @@ function formatQuantity(quantity: IngredientQuantity): string {
 // Сравнение исходного и текущего количества, чтобы определить,
 // изменялся ли пользователем ингредиент
 function quantityChanged(
-  original: IngredientQuantity,
-  current: IngredientQuantity,
+  original: IngredientQuantity | null,
+  current: IngredientQuantity | null,
 ): boolean {
+  if (!original || !current) return original !== current;
   if (original.type !== current.type) {
     return true;
   }
@@ -227,13 +228,13 @@ export default function RecipeDetails({
   // Перевод выбранного ингредиента в режим редактирования
   // запоминание выбранного способа пересчёта
   function startEditing(
-    ingredient: RecipeIngredientDTO,
+    ingredient: ViewIngredient,
     mode: RecalculationMode,
   ) {
     const quantity =
       quantities[ingredient.id] ?? ingredient.quantity;
 
-    if (quantity.type !== "exact") {
+    if (quantity?.type !== "exact") {
       return;
     }
 
@@ -278,7 +279,7 @@ export default function RecipeDetails({
     const currentQuantity =
       quantities[ingredient.id] ?? ingredient.quantity;
 
-    if (currentQuantity.type !== "exact") {
+    if (currentQuantity?.type !== "exact") {
       setEditing(null);
       return;
     }
@@ -297,7 +298,7 @@ export default function RecipeDetails({
     }
 
     // Масштабируем текущие количества и порции локально, без HTTP-запросов.
-    const next = recalculateRecipe(quantities, currentServings, ingredient.id, newAmount);
+    const next = currentServings === null || recipe.ingredients.some(item => item.quantity === null) ? null : recalculateRecipe(quantities, currentServings, ingredient.id, newAmount);
     if (!next) {
       setEditing({ ...editing, error: "Невозможно выполнить пересчёт с таким количеством." });
       return;
@@ -342,6 +343,7 @@ export default function RecipeDetails({
           ) : null}
         </div>
 
+        {recipe.ingredients.length === 0 && <p>Состав пока пуст.</p>}
         <ul className={styles.ingredientList}>
           {/* Построение строки для каждого ингредиента из исходного массива рецепта */}
           {recipe.ingredients.map((ingredient) => {
@@ -358,7 +360,7 @@ export default function RecipeDetails({
               editing?.ingredientId === ingredient.id;
 
             const canRecalculate =
-              quantity.type === "exact";
+              quantity?.type === "exact";
 
             return (
               <li
@@ -375,7 +377,7 @@ export default function RecipeDetails({
 
                 <div className={styles.quantity}>
                   {isEditing &&
-                  quantity.type === "exact" ? (
+                  quantity?.type === "exact" ? (
                     <>
                       <input
                         className={styles.quantityInput}
@@ -419,7 +421,7 @@ export default function RecipeDetails({
                     </>
                   ) : (
                     <strong>
-                      {formatQuantity(quantity)}
+                      {quantity ? formatQuantity(quantity) : "Не указано"}
                     </strong>
                   )}
 
@@ -508,6 +510,7 @@ export default function RecipeDetails({
 
                           <button
                             type="button"
+                            disabled={currentServings === null || recipe.ingredients.some(item => item.quantity === null)}
                             onClick={() =>
                               startEditing(
                                 ingredient,
@@ -539,12 +542,13 @@ export default function RecipeDetails({
       <section>
         <h2>Приготовление</h2>
 
+        {recipe.steps.length === 0 && <p>Шагов пока нет.</p>}
         <ol className={styles.recipeSteps}>
           {recipe.steps.map((step) => (
             <li key={step.id}>
               <p>{step.description}</p>
               {step.durationMinutes != null && <p>Время: {step.durationMinutes} мин.</p>}
-              {step.image && isPublicRecipeImage(step.image) && <Image src={step.image} alt={step.imageAlt || `Фото шага ${step.position}`} width={720} height={480} sizes="(max-width: 720px) 100vw, 720px" unoptimized={Boolean(uploadedImageFilename(step.image))} style={{ width: "100%", height: "auto", maxWidth: 540, aspectRatio: "3 / 2", objectFit: "cover", borderRadius: 8 }} />}
+              <RecipeImage image={step.image} file={step.imageFile} alt={step.imageAlt || `Фото шага ${step.position}`} step />
 
               {step.ingredients &&
               step.ingredients.length > 0 ? (
@@ -562,10 +566,8 @@ export default function RecipeDetails({
                       return null;
                     }
 
-                    const stepQuantity = getStepQuantity(
-                      quantities[recipeIngredient.id] ?? recipeIngredient.quantity,
-                      usage.fraction,
-                    );
+                    const total = quantities[recipeIngredient.id] ?? recipeIngredient.quantity;
+                    const stepQuantity = total ? getStepQuantity(total, usage.fraction) : null;
 
                     return (
                       <li key={usage.recipeIngredientId}>

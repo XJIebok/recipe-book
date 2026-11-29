@@ -16,8 +16,8 @@ function mediaInput(media: DraftMedia, alt: string) {
 }
 
 // Единый JSON v1; Zod уже проверяет числовые ограничения и связи.
-export function draftToRecipeInput(draft: RecipeDraft): RecipeImportInput {
-  return parseRecipeImport({
+export function draftInputCandidate(draft: RecipeDraft) {
+  return {
     formatVersion: 1,
     title: draft.title, summary: draft.summary, cuisine: draft.cuisine || null,
     baseServings: draftNumber(draft.baseServings), cookingTimeMinutes: draftNumber(draft.cookingTimeMinutes),
@@ -33,7 +33,11 @@ export function draftToRecipeInput(draft: RecipeDraft): RecipeImportInput {
         fraction: draftUsageFraction(usage),
       })),
     })),
-  });
+  };
+}
+
+export function draftToRecipeInput(draft: RecipeDraft): RecipeImportInput {
+  return parseRecipeImport(draftInputCandidate(draft));
 }
 
 // Импорт сначала проходит ту же схему. Локальные ключи ингредиентов сохраняются.

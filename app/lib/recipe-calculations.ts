@@ -1,14 +1,13 @@
 import type { IngredientQuantity } from "../data/recipes";
-import type { RecipeIngredientDTO } from "../types/recipes";
 
 export type RecipeQuantities = Record<number, IngredientQuantity>;
 
 // Создаём независимую копию исходных количеств для локального состояния.
 export function createInitialQuantities(
-  recipe: { ingredients: RecipeIngredientDTO[] },
+  recipe: { ingredients: readonly { id: number; quantity: IngredientQuantity | null }[] },
 ): RecipeQuantities {
   return Object.fromEntries(
-    recipe.ingredients.map((ingredient) => [ingredient.id, { ...ingredient.quantity }]),
+    recipe.ingredients.flatMap((ingredient) => ingredient.quantity ? [[ingredient.id, { ...ingredient.quantity }]] : []),
   );
 }
 

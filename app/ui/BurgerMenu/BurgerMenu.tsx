@@ -181,7 +181,12 @@ export default function BurgerMenu() {
         Электронная книга рецептов
       </Link>
 
-      <button
+      <div className={styles.headerActions}>
+        <Link className={styles.createLink} href={status === "guest" ? "/auth/login" : "/recipes/new"} aria-label="Создать рецепт" title="Создать рецепт">
+          <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20H4V4h12M14 6l4 4M10 14l-1 5 5-1 8-8-4-4Z"/></svg>
+          <span>Создать</span>
+        </Link>
+        <button
         ref={triggerRef}
         className={styles.menuButton}
         type="button"
@@ -193,6 +198,7 @@ export default function BurgerMenu() {
         <span aria-hidden="true">☰</span>
         <span>Меню</span>
       </button>
+      </div>
 
       {/* Фон и панель меню. */}
       <div

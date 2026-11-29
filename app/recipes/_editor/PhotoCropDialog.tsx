@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type PointerEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent, type KeyboardEvent, type RefObject } from "react";
 import { DEFAULT_CROP, cropRectangle, exportPhotoCrop, MAX_PHOTO_PIXELS, moveCrop, resizeCrop, zoomCrop, type CropSettings, type CropCorner } from "../../lib/recipe-editor/photo-crop";
-import styles from "./RecipeEditor.module.css";
+import common from "./RecipeEditor.module.css";
+import styles from "./PhotoCropDialog.module.css";
+import { useModalBehavior } from "../../ui/useModalBehavior";
 
-type Props = { file: Blob; onCancel: () => void; onApply: (file: Blob) => string | null };
+type Props = { returnFocusRef: RefObject<HTMLButtonElement | null>; file: Blob; onCancel: () => void; onApply: (file: Blob) => string | null };
 type Drag = { pointerId: number; x: number; y: number; scaleX: number; scaleY: number; initial: CropSettings; corner: CropCorner | null };
 const CORNERS: CropCorner[] = ["nw", "ne", "sw", "se"];
 
-export default function PhotoCropDialog({ file, onCancel, onApply }: Props) {
+export default function PhotoCropDialog({ file, onCancel, onApply, returnFocusRef }: Props) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -21,9 +23,8 @@ export default function PhotoCropDialog({ file, onCancel, onApply }: Props) {
   const [settings, setSettings] = useState<CropSettings>(DEFAULT_CROP);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  useModalBehavior(dialog, returnFocusRef);
   useEffect(() => {
-    const el = dialog.current;
-    if (el && !el.open) el.showModal();
     active.current = true;
     let disposed = false;
     let decoded: ImageBitmap | undefined;
@@ -36,7 +37,7 @@ export default function PhotoCropDialog({ file, onCancel, onApply }: Props) {
       }
       setBitmap(image);
     }).catch(() => { if (!disposed) setError("Не удалось прочитать изображение. Выберите другой файл."); });
-    return () => { disposed = true; active.current = false; decoded?.close(); if (el?.open) el.close(); };
+    return () => { disposed = true; active.current = false; decoded?.close(); };
   }, [file]);
   useEffect(() => {
     if (!bitmap || !canvas.current) return;
@@ -93,7 +94,7 @@ export default function PhotoCropDialog({ file, onCancel, onApply }: Props) {
       if (!active.current) return;
       const issue = onApply(cropped);
       if (issue) setError(issue);
-      else dialog.current?.close();
+      // При успехе родитель размонтирует окно и восстановит фокус.
     } catch (cause) {
       if (active.current) setError(cause instanceof Error ? cause.message : "Не удалось обрезать фотографию.");
     } finally {
@@ -102,27 +103,33 @@ export default function PhotoCropDialog({ file, onCancel, onApply }: Props) {
     }
   }
   const rect = bitmap ? cropRectangle(bitmap.width, bitmap.height, settings) : null;
-  return <dialog ref={dialog} className={styles.cropDialog} aria-labelledby={`${id}-title`} onCancel={(event) => { event.preventDefault(); if (!busyRef.current) { dialog.current?.close(); onCancel(); } }}>
-    <h3 id={`${id}-title`}>Кадрирование фотографии</h3>
-    <p id={`${id}-help`} className={styles.cropHelp}>Перетащите рамку или измените размер за угол. Формат 3:2. Клавиатура: стрелки, + и −.</p>
-    {bitmap && rect && <div ref={stage} className={styles.cropStage} style={{ aspectRatio: `${bitmap.width} / ${bitmap.height}`, width: `min(100%, ${56 * bitmap.width / bitmap.height}dvh)` }} onPointerMove={move} onPointerUp={(event) => { move(event); end(event); }} onPointerCancel={end} onLostPointerCapture={end}>
-      <canvas ref={canvas} className={styles.cropSource} aria-hidden="true" />
-      <div ref={frame} tabIndex={busy ? -1 : 0} role="group" aria-label="Рамка кадрирования" aria-describedby={`${id}-help`} className={styles.cropSelection} style={{ left: `${rect.x / bitmap.width * 100}%`, top: `${rect.y / bitmap.height * 100}%`, width: `${rect.width / bitmap.width * 100}%`, height: `${rect.height / bitmap.height * 100}%` }} onPointerDown={(event) => start(event, null)} onKeyDown={keyMove}>
-        <span className={styles.cropGrid} aria-hidden="true" />
-        {CORNERS.map((corner) => <span key={corner} aria-hidden="true" className={styles.cropHandle} data-corner={corner} onPointerDown={(event) => start(event, corner)} />)}
-      </div>
-    </div>}
-    {!bitmap && !error && <p role="status">Загружаем фотографию…</p>}
-    {error && <p role="alert" className={styles.error}>{error}</p>}
+  return <dialog ref={dialog} className={styles.cropDialog} aria-labelledby={`${id}-title`} onCancel={(event) => { event.preventDefault(); if (!busyRef.current) onCancel(); }}>
+    <header className={styles.cropHeader}>
+      <h3 id={`${id}-title`}>Кадрирование</h3>
+      <button type="button" className={common.iconButton} data-modal-initial-focus disabled={busy} aria-label="Отменить кадрирование" onClick={onCancel}>×</button>
+    </header>
+    <p id={`${id}-help`} className={styles.cropHelp}>Переместите рамку или потяните за угол.<span className={styles.keyboardHelp}> Клавиатура: стрелки, + и −.</span></p>
+    <div className={styles.cropViewport}>
+      {bitmap && rect && <div ref={stage} className={styles.cropStage} style={{ aspectRatio: `${bitmap.width} / ${bitmap.height}`, width: `min(100cqw, ${100 * bitmap.width / bitmap.height}cqh)` }} onPointerMove={move} onPointerUp={(event) => { move(event); end(event); }} onPointerCancel={end} onLostPointerCapture={end}>
+        <canvas ref={canvas} className={styles.cropSource} aria-hidden="true" />
+        <div ref={frame} tabIndex={busy ? -1 : 0} role="group" aria-label="Рамка кадрирования" aria-describedby={`${id}-help`} className={styles.cropSelection} style={{ left: `${rect.x / bitmap.width * 100}%`, top: `${rect.y / bitmap.height * 100}%`, width: `${rect.width / bitmap.width * 100}%`, height: `${rect.height / bitmap.height * 100}%` }} onPointerDown={(event) => start(event, null)} onKeyDown={keyMove}>
+          <span className={styles.cropGrid} aria-hidden="true" />
+          {CORNERS.map((corner) => <span key={corner} aria-hidden="true" className={styles.cropHandle} data-corner={corner} onPointerDown={(event) => start(event, corner)} />)}
+        </div>
+      </div>}
+      {!bitmap && !error && <p role="status">Загружаем фотографию…</p>}
+    </div>
+    {error && <p role="alert" className={common.error}>{error}</p>}
     <div className={styles.cropToolbar}>
       <div className={styles.cropTools}>
-        <button type="button" className="secondary-button" aria-label="Увеличить область кадра" title="Увеличить область кадра" disabled={busy || !bitmap || settings.zoom <= 1.000001} onClick={() => zoom(1 / 1.15)}>−</button>
-        <button type="button" className="secondary-button" aria-label="Приблизить фотографию" title="Приблизить фотографию" disabled={busy || !bitmap || settings.zoom >= 2.999999} onClick={() => zoom(1.15)}>+</button>
-        <button type="button" className="secondary-button" disabled={busy || !bitmap} onClick={() => { if (!drag.current) setSettings(DEFAULT_CROP); }}>Сбросить</button>
+        <button type="button" className={common.iconButton} aria-label="Увеличить область кадра" title="Увеличить область кадра" disabled={busy || !bitmap || settings.zoom <= 1.000001} onClick={() => zoom(1 / 1.15)}>−</button>
+        <button type="button" className={common.iconButton} aria-label="Приблизить фотографию" title="Приблизить фотографию" disabled={busy || !bitmap || settings.zoom >= 2.999999} onClick={() => zoom(1.15)}>+</button>
+        <span className={styles.ratio}>3:2</span>
+        <button type="button" className={styles.resetButton} disabled={busy || !bitmap} onClick={() => { if (!drag.current) setSettings(DEFAULT_CROP); }}>Сбросить</button>
       </div>
-      <div className={styles.actions}>
-        <button type="button" className="secondary-button" disabled={busy} onClick={() => { dialog.current?.close(); onCancel(); }}>Отмена</button>
-        <button type="button" className={styles.primary} disabled={!bitmap || busy} onClick={() => void apply()}>{busy ? "Обрабатываем…" : "Применить"}</button>
+      <div className={styles.cropActions}>
+        <button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>Отмена</button>
+        <button type="button" className={common.primary} disabled={!bitmap || busy} onClick={() => void apply()}>{busy ? "Обрабатываем…" : "Применить"}</button>
       </div>
     </div>
   </dialog>;

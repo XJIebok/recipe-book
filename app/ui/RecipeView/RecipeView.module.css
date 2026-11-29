@@ -1,0 +1,11 @@
+.recipe { container: recipe-view / inline-size; min-width: 0; overflow-wrap: anywhere; }
+.title { margin: 0 0 16px; font-size: clamp(36px, 7cqi, 64px); }
+.recipe > section { padding: 24px; border: 1px solid #d8cfc5; border-radius: 14px; background: rgb(255 255 255 / 70%); box-shadow: 0 4px 18px rgb(47 42 37 / 6%); }
+.mainImage, .stepImage { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; }
+.mainImage { max-width: 720px; border-radius: 12px; }
+.stepImage { max-width: 540px; border-radius: 8px; }
+.info { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; max-width: 520px; margin: 0; }
+.info dt { font-weight: 700; }
+.info dd { margin: 0; }
+@container recipe-view (max-width: 520px) { .info { grid-template-columns: 1fr; gap: 2px; } .info dd { margin-bottom: 12px; } }
+@container recipe-view (max-width: 480px) { .title { font-size: clamp(28px, 8cqi, 36px); } .recipe > section { padding: 14px; margin-bottom: 20px; } }

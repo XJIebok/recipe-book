@@ -289,3 +289,10 @@
   opacity: 0.65;
   cursor: not-allowed;
 }
+
+.headerActions { display: flex; align-items: center; flex-shrink: 0; gap: 12px; }
+.brand { min-width: 0; overflow-wrap: anywhere; }
+.createLink { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 44px; min-height: 44px; padding: 6px 10px; border-radius: 8px; color: #8b4a2f; font: inherit; font-weight: 700; text-decoration: none; }
+.createLink:focus-visible { outline: 3px solid #8b4a2f; outline-offset: 3px; }
+@media (hover:hover) and (pointer:fine) { .createLink:hover { background: #f0e3d9; } }
+@media (max-width: 600px) { .headerActions { gap: 4px; } .createLink span, .menuButton span:last-child { display: none; } .menuButton { min-width: 44px; } .header { gap: 8px; } }

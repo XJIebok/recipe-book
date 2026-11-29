@@ -65,6 +65,30 @@ export function usageQuantityText(item: DraftIngredient, usage: DraftStepUsage, 
   const scaled = getStepQuantity(parsed.data.quantity, fraction);
   if (!scaled || scaled.type === "qualitative") return "Количество не указано";
   const label = units.numeric.find((unit) => unit.code === scaled.unit)?.name ?? scaled.unit;
-  const format = (n: number) => n > 0 && n < 0.001 ? "< 0,001" : new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 }).format(n);
-  return `≈ ${scaled.type === "exact" ? format(scaled.amount) : `${format(scaled.min)}–${format(scaled.max)}`} ${label}`;
+  // Форматирование до тысячных с точным десятичным округлением. В БД
+  // количество имеет 3 знака, доля — 6. Делим множимое на части,
+  // чтобы промежуточное произведение не вышло за Number.MAX_SAFE_INTEGER.
+  const millionths = Math.round(fraction * 1_000_000);
+  const formatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+  function format(original: number) {
+    const input = Math.round(original * 1000);
+    const low = (input % 1_000_000) * millionths;
+    const whole = Math.floor(input / 1_000_000) * millionths + Math.floor(low / 1_000_000);
+    const remainder = low % 1_000_000;
+    if (whole === 0) return { text: "< 0,001", approximate: false };
+    const rounded = (whole + (remainder >= 500_000 ? 1 : 0)) / 1000;
+    return { text: formatter.format(rounded), approximate: remainder !== 0 };
+  }
+  const original = parsed.data.quantity;
+  if (scaled.type === "exact" && original.type === "exact") {
+    const amount = format(original.amount);
+    return `${amount.approximate ? "≈ " : ""}${amount.text} ${label}`;
+  }
+  if (scaled.type === "range" && original.type === "range") {
+    const min = format(original.min);
+    const max = format(original.max);
+    const prefix = min.approximate || max.approximate ? "≈ " : "";
+    return `${prefix}${min.text}–${max.text} ${label}`;
+  }
+  return "Количество не указано";
 }

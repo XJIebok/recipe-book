@@ -57,5 +57,5 @@ export function useRecipeEditor(initial: DraftRecord) {
     if (action.type === "mode") rememberMode(initial.ownerId, action.mode);
     void flush();
   }
-  return { record, change, saveStatus, flush };
+  return { record, change, saveStatus, flush, getLatest: () => latest.current };
 }

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CUISINE_LABELS } from "../../data/cuisines";
+import RecipeCard from "../../ui/RecipeCard/RecipeCard";
 import { getRecipeCards } from "../../lib/recipes";
 import { RecipeFilterError } from "../../validation/recipe-filters";
 import type { RecipeCardDTO, RecipeFilters } from "../../types/recipes";
@@ -27,13 +27,7 @@ export default async function RecipeResults({ filters }: { filters: RecipeFilter
         {filtered ? <Link className="main-link" href="/recipes">Сбросить фильтры</Link> : null}
       </div> : <div className={`card-grid ${styles.resultsGrid}`}>
         {recipes.map((recipe) => (
-          <article className="card" key={recipe.id}>
-            <h2>{recipe.title}</h2>
-            <p>{recipe.summary}</p>
-            <p><strong>Кухня:</strong> {recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Не указана"}</p>
-            <p><strong>Время приготовления:</strong> {recipe.cookingTimeMinutes} мин.</p>
-            <Link href={`/recipes/${recipe.slug}`}>Открыть рецепт</Link>
-          </article>
+          <RecipeCard key={recipe.id} recipe={recipe}/>
         ))}
       </div>}
     </div>

@@ -41,87 +41,24 @@
 .ingredientEditor > p { margin: 0; }
 .ingredientRows, .previewIngredients { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; min-width: 0; }
 .ingredientRow { padding: 14px; border: 1px solid #d8cfc5; border-radius: 10px; background: #fff; display: grid; gap: 10px; min-width: 0; }
-.ingredientHeader { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-.ingredientHeader h3 { font-size: 17px; margin: 0; overflow-wrap: anywhere; min-width: 0; }
-.ingredientHeader button, .chooseIngredient { min-height: 44px; }
-.chooseIngredient { justify-self: start; max-width: 100%; }
-.pickerPanel { padding: 10px; border: 1px solid #d8cfc5; border-radius: 8px; background: #faf5ef; min-width: 0; }
-.quantityGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); gap: 10px; min-width: 0; }
 .ingredientIssues { margin: 0; padding-inline-start: 20px; color: #9d2929; font-size: 14px; overflow-wrap: anywhere; }
 .previewIngredients li { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid #e4dcd3; padding: 6px 0; }
 .previewIngredients strong { overflow-wrap: anywhere; }
-@media (max-width: 480px) { .ingredientRow { padding: 10px; } .quantityGrid { grid-template-columns: 1fr; } }
-.usageHeading { margin: 4px 0 0; font-size: 16px; }
-.usageList { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; min-width: 0; }
-.usageRow { border: 1px solid #e4dcd3; border-radius: 8px; background: #faf5ef; padding: 12px; display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
-.usageRow p, .amountCalculator p { margin: 0; }
-.percentControls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.percentControls input { flex: 1 1 100px; width: auto; max-width: 100%; }
-.percentControls button { min-height: 44px; }
-.amountCalculator { border-top: 1px solid #e4dcd3; padding-top: 8px; }
-.amountCalculator summary { color: #713b27; font-weight: 700; cursor: pointer; padding-block: 8px; }
-.amountCalculator summary:focus-visible { outline: 3px solid #8b4a2f; outline-offset: 3px; }
-.stepWarning { border: 1px solid #c98b62; background: #faf5ef; padding: 12px; border-radius: 8px; overflow-wrap: anywhere; }
-.stepWarning p { margin: 8px 0 0; }
-.stepWarning ul { margin: 8px 0; }
 .previewSteps { padding-inline-start: 24px; display: grid; gap: 12px; }
 .previewSteps > li > p { margin: 0 0 6px; }
-@media (max-width: 480px) {
-  .usageRow { padding: 8px; }
-  .percentControls input { flex-basis: 100%; }
-  .percentControls button { flex: 1 1 auto; }
-}
-
 /* Фото и текст рядом на широком экране, друг под другом на телефоне. */
 .photoTextLayout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px; align-items: start; }
-.photoField { display: grid; gap: 8px; min-width: 0; align-content: start; }
-.photoField p { margin: 0; }
-.photoLabel { font-weight: 700; }
-.photoLabel span { font-weight: 400; font-size: 13px; color: #665b52; }
-.photoButton { width: 100%; aspect-ratio: 3 / 2; position: relative; display: grid; place-items: center; padding: 0; overflow: hidden; border: 1px solid #c9b7a7; border-radius: 10px; background: #eee5dc; color: #713b27; font: inherit; cursor: pointer; }
-.photoButton:hover { border-color: #8b4a2f; background: #e8dcd0; }
-.photoPreview { display: block; width: 100%; max-width: 540px; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 8px; background: #eee5dc; }
-.photoButton .photoPreview { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; border-radius: 0; }
-.photoPlaceholder { display: grid; place-items: center; gap: 10px; padding: 12px; text-align: center; font-weight: 700; }
-.photoOverlay { position: absolute; inset: auto 0 0; padding: 9px; text-align: center; background: rgb(47 42 37 / 78%); color: #fff; font-size: 14px; }
-.cropDialog { width: min(620px, calc(100% - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 18px; border: 1px solid #d8cfc5; border-radius: 12px; color: #2f2a25; background: #fffcf8; }
-.cropDialog::backdrop { background: rgb(30 24 20 / 72%); }
-.cropDialog h3 { margin: 0; }
-.cropDialog .actions { justify-content: flex-end; }
-@media (max-width: 650px) { .photoTextLayout { grid-template-columns: minmax(0, 1fr); gap: 12px; } .photoButton { max-width: 540px; } }
+@media (max-width: 650px) { .photoTextLayout { grid-template-columns: minmax(0, 1fr); gap: 12px; } }
 
-/* Компактная фотография: кнопки замены и удаления — соседние элементы. */
-.photoFrame { position: relative; width: 100%; max-width: 540px; min-width: 0; container-type: inline-size; }
-.photoButton:has(.photoHint) { grid-template-rows: minmax(0, 1fr) auto; align-items: center; }
-.photoButton:has(.photoHint) .photoPlaceholder { gap: 6px; padding: 5px; }
-.photoHint { display: block; padding: 5px 8px 9px; color: #665b52; font-size: 12px; line-height: 1.3; font-weight: 400; text-align: center; }
-.photoRemove { position: absolute; z-index: 1; top: 8px; right: 8px; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid rgb(255 255 255 / 75%); border-radius: 50%; background: rgb(35 29 25 / 80%); color: #fff; cursor: pointer; }
-.photoRemove:hover { background: #9d2929; }
-@container (max-width: 220px) {
-  .photoButton:has(.photoHint) .photoPlaceholder { font-size: 14px; gap: 3px; }
-  .photoButton:has(.photoHint) .photoPlaceholder svg { width: 22px; height: 22px; }
-  .photoHint { font-size: 11px; padding: 3px 5px 5px; }
-}
-/* Вся фотография, затемнение за пределами кадра и четыре угловых маркера. */
-.cropDialog { width: min(820px, calc(100% - 24px)); }
-.cropHelp { margin: 8px 0 12px !important; color: #665b52; font-size: 14px; }
-.cropStage { position: relative; margin-inline: auto; overflow: hidden; border-radius: 8px; background: #eee5dc; user-select: none; }
-.cropSource { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
-.cropSelection { position: absolute; border: 1px solid #fff; box-shadow: 0 0 0 100vmax rgb(0 0 0 / 64%); cursor: move; touch-action: none; outline: none; }
-.cropSelection:focus-visible { outline: 2px solid #f4b780; outline-offset: -3px; }
-.cropGrid { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to right, transparent calc(33.333% - .5px), rgb(255 255 255 / 55%) calc(33.333% - .5px), rgb(255 255 255 / 55%) calc(33.333% + .5px), transparent calc(33.333% + .5px), transparent calc(66.667% - .5px), rgb(255 255 255 / 55%) calc(66.667% - .5px), rgb(255 255 255 / 55%) calc(66.667% + .5px), transparent calc(66.667% + .5px)), linear-gradient(to bottom, transparent calc(33.333% - .5px), rgb(255 255 255 / 55%) calc(33.333% - .5px), rgb(255 255 255 / 55%) calc(33.333% + .5px), transparent calc(33.333% + .5px), transparent calc(66.667% - .5px), rgb(255 255 255 / 55%) calc(66.667% - .5px), rgb(255 255 255 / 55%) calc(66.667% + .5px), transparent calc(66.667% + .5px)); }
-.cropHandle { position: absolute; width: min(32px, 28%); height: min(32px, 28%); touch-action: none; }
-.cropHandle::after { content: ""; position: absolute; width: 10px; height: 10px; background: #fff; border: 1px solid #555; pointer-events: none; }
-.cropHandle[data-corner="nw"] { top: 0; left: 0; cursor: nwse-resize; }
-.cropHandle[data-corner="ne"] { top: 0; right: 0; cursor: nesw-resize; }
-.cropHandle[data-corner="sw"] { bottom: 0; left: 0; cursor: nesw-resize; }
-.cropHandle[data-corner="se"] { bottom: 0; right: 0; cursor: nwse-resize; }
-.cropHandle[data-corner^="n"]::after { top: 0; }
-.cropHandle[data-corner^="s"]::after { bottom: 0; }
-.cropHandle[data-corner$="w"]::after { left: 0; }
-.cropHandle[data-corner$="e"]::after { right: 0; }
-.cropToolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
-.cropTools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.cropToolbar button { min-height: 44px; }
-.cropTools button:first-child, .cropTools button:nth-child(2) { min-width: 44px; font-size: 20px; }
-@media (max-width: 480px) { .cropDialog { padding: 12px; } .cropToolbar .actions { margin-left: auto; } }
+/* Общие элементы карточек: второстепенные действия не конкурируют с содержимым. */
+.cardHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.cardHeader h3 { margin: 0; font-size: 19px; overflow-wrap: anywhere; min-width: 0; }
+.cardTools, .moveTools { display: flex; align-items: center; flex-shrink: 0; }
+.cardTools { gap: 14px; margin-inline-start: auto; }
+.moveTools { gap: 2px; }
+.iconButton { display: inline-grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #665b52; font: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
+.removeIcon { font-size: 26px; }
+@media (hover: hover) and (pointer: fine) { .iconButton:hover:not(:disabled) { background: #f0e3d9; color: #713b27; } .removeIcon:hover:not(:disabled) { background: #fae4df; color: #9d2929; } }
+@media (max-width: 480px) { .ingredientRow { padding: 10px; } }
+
+.issueFocus { outline: 3px solid #c98b62 !important; outline-offset: 4px; scroll-margin-top: 100px; }

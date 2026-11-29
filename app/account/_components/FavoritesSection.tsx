@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { CUISINE_LABELS } from "../../data/cuisines";
+import RecipeCard from "../../ui/RecipeCard/RecipeCard";
 import {
   fetchRecipeCards,
   setRecipeFavorite,
@@ -107,25 +107,12 @@ export default function FavoritesSection() {
       ) : (
         <div className={styles.grid}>
           {state.recipes.map((recipe) => (
-            <article className={`card ${styles.card}`} key={recipe.id}>
-              <h3>{recipe.title}</h3>
-              <p>{recipe.summary}</p>
-              <p className={styles.meta}>
-                {recipe.cuisine ? CUISINE_LABELS[recipe.cuisine] : "Кухня не указана"} · {recipe.cookingTimeMinutes} мин.
-              </p>
-              <div className={styles.actions}>
-                <Link href={`/recipes/${recipe.slug}`}>Открыть рецепт</Link>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  aria-disabled={authPending || pendingIds.has(recipe.id)}
-                  onClick={(event) => { void removeFavorite(recipe, event.currentTarget); }}
-                >
-                  {pendingIds.has(recipe.id) ? "Удаляем…" : "★ Удалить из избранного"}
-                </button>
-              </div>
-              {errors[recipe.id] ? <p role="alert" className={styles.error}>{errors[recipe.id]}</p> : null}
-            </article>
+            <RecipeCard key={recipe.id} recipe={recipe} footer={<>
+              <button type="button" className="secondary-button" aria-disabled={authPending || pendingIds.has(recipe.id)} onClick={(event) => { void removeFavorite(recipe,event.currentTarget); }}>
+                {pendingIds.has(recipe.id) ? "Удаляем…" : "★ Удалить из избранного"}
+              </button>
+              {errors[recipe.id] && <p role="alert" className={styles.error}>{errors[recipe.id]}</p>}
+            </>}/>
           ))}
         </div>
       )}
