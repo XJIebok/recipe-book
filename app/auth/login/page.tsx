@@ -7,16 +7,15 @@ import {
     type FormEvent,
 } from "react";
 import {
-    PASSWORD_MIN_LENGTH,
     validateEmail,
-    validatePassword,
+    validateLoginPassword,
 } from "../../validation/auth";
-import { useDemoAuth } from "../../providers/DemoAuthProvider";
+import { useAuth } from "../../providers/AuthProvider";
 import styles from "../Auth.module.css";
 
 export default function LoginPage() {
     const router = useRouter();
-    const { login } = useDemoAuth();
+    const { login, pending, status } = useAuth();
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
@@ -24,11 +23,15 @@ export default function LoginPage() {
     const [emailError, setEmailError] = useState("");
     const [passwordError, setPasswordError] = useState("");
 
-    function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    const [serverError, setServerError] = useState("");
+
+    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (pending || status === "loading") return;
+        setServerError("");
 
         const newEmailError = validateEmail(email);
-        const newPasswordError = validatePassword(password);
+        const newPasswordError = validateLoginPassword(password);
 
         setEmailError(newEmailError ?? "");
         setPasswordError(newPasswordError ?? "");
@@ -37,23 +40,23 @@ export default function LoginPage() {
             return;
         }
 
-        login(email.trim());
-        router.push("/account");
+        try {
+            await login(email.trim(), password);
+            setPassword("");
+            router.push("/gallery");
+        } catch (error) {
+            setServerError(error instanceof Error ? error.message : "Не удалось выполнить запрос.");
+        }
     }
 
     return (
         <main className={styles.formPage}>
         <h1>Вход</h1>
 
-        <p className={styles.warning}>
-            Учебный прототип авторизации: пароль не проверяется
-            сервером, а состояние пользователя сохраняется только до
-            обновления страницы.
-        </p>
-
         <form 
             className={styles.form}
             onSubmit={handleSubmit}
+            aria-busy={pending}
             noValidate
         >
             <label htmlFor="email">Email</label>
@@ -94,14 +97,13 @@ export default function LoginPage() {
                     setPassword(newPassword);
 
                     if (passwordError) {
-                    setPasswordError(validatePassword(newPassword) ?? "");
+                    setPasswordError(validateLoginPassword(newPassword) ?? "");
                     }
                 }}
                 onBlur={() => {
-                    setPasswordError(validatePassword(password) ?? "");
+                    setPasswordError(validateLoginPassword(password) ?? "");
                 }}
                 autoComplete="current-password"
-                minLength={PASSWORD_MIN_LENGTH}
                 required
             />
 
@@ -109,11 +111,14 @@ export default function LoginPage() {
                 <p className={styles.error}>{passwordError}</p>
             ) : null}
 
-            <button type="submit">Войти</button>
+            {serverError ? <p role="alert" className={styles.error}>{serverError}</p> : null}
+            <button type="submit" disabled={pending || status === "loading"}>
+                {pending ? "Выполняется вход…" : "Войти"}
+            </button>
         </form>
 
         <p>
-            Нет учебной записи?{" "}
+            Нет учётной записи?{" "}
             <Link
                 className={styles.authLink}
                 href="/auth/register"

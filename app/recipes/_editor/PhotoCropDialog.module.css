@@ -1,0 +1,40 @@
+/* Нативный dialog: собственная область фото и неподвижные действия. */
+.cropDialog { width: min(820px, calc(100% - 24px)); height: min(740px, calc(100dvh - 24px)); max-height: calc(100dvh - 24px); padding: 16px; margin: auto; border: 1px solid #d8cfc5; border-radius: 14px; background: #fffcf8; color: #2f2a25; overflow: auto; overscroll-behavior: contain; }
+.cropDialog[open] { display: flex; flex-direction: column; gap: 10px; }
+.cropDialog::backdrop { background: rgb(30 24 20 / 72%); }
+.cropHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
+.cropHeader h3 { margin: 0; font-size: 20px; }
+.cropHelp { margin: 0 !important; color: #665b52; font-size: 14px; flex-shrink: 0; }
+.cropViewport { flex: 1 0 100px; min-height: 100px; min-width: 0; display: grid; place-items: center; background: #292724; border-radius: 8px; overflow: hidden; container-type: size; }
+.cropViewport > p { color: #fff; padding: 8px; }
+.cropToolbar { flex-shrink: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.cropTools, .cropActions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cropToolbar button { min-height: 44px; }
+.cropActions { margin-inline-start: auto; }
+.ratio { font-size: 13px; color: #665b52; }
+.resetButton { border: 0; background: transparent; color: #713b27; font: inherit; font-size: 14px; cursor: pointer; padding: 4px 8px; }
+@media (pointer: coarse) { .keyboardHelp { display: none; } }
+@media (max-width: 600px), (max-height: 480px) {
+  .cropDialog { width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+  .cropViewport { border-radius: 4px; }
+  .cropTools { justify-content: center; flex: 1 1 100%; }
+  .cropActions { flex: 1 1 100%; }
+  .cropActions > button { flex: 1; }
+}
+@media (max-height: 480px) and (min-width: 601px) { .cropTools, .cropActions { flex: 0 1 auto; } }
+/* Вся фотография, затемнение за пределами кадра и четыре угловых маркера. */
+.cropStage { position: relative; margin-inline: auto; overflow: hidden; border-radius: 8px; background: #eee5dc; user-select: none; }
+.cropSource { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+.cropSelection { position: absolute; border: 1px solid #fff; box-shadow: 0 0 0 100vmax rgb(0 0 0 / 64%); cursor: move; touch-action: none; outline: none; }
+.cropSelection:focus-visible { outline: 2px solid #f4b780; outline-offset: -3px; }
+.cropGrid { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to right, transparent calc(33.333% - .5px), rgb(255 255 255 / 55%) calc(33.333% - .5px), rgb(255 255 255 / 55%) calc(33.333% + .5px), transparent calc(33.333% + .5px), transparent calc(66.667% - .5px), rgb(255 255 255 / 55%) calc(66.667% - .5px), rgb(255 255 255 / 55%) calc(66.667% + .5px), transparent calc(66.667% + .5px)), linear-gradient(to bottom, transparent calc(33.333% - .5px), rgb(255 255 255 / 55%) calc(33.333% - .5px), rgb(255 255 255 / 55%) calc(33.333% + .5px), transparent calc(33.333% + .5px), transparent calc(66.667% - .5px), rgb(255 255 255 / 55%) calc(66.667% - .5px), rgb(255 255 255 / 55%) calc(66.667% + .5px), transparent calc(66.667% + .5px)); }
+.cropHandle { position: absolute; width: min(32px, 28%); height: min(32px, 28%); touch-action: none; }
+.cropHandle::after { content: ""; position: absolute; width: min(16px, 100%); height: min(16px, 100%); border: 0 solid white; filter: drop-shadow(0 0 1px #333); pointer-events: none; }
+.cropHandle[data-corner="nw"] { top: 0; left: 0; cursor: nwse-resize; }
+.cropHandle[data-corner="ne"] { top: 0; right: 0; cursor: nesw-resize; }
+.cropHandle[data-corner="sw"] { bottom: 0; left: 0; cursor: nesw-resize; }
+.cropHandle[data-corner="se"] { bottom: 0; right: 0; cursor: nwse-resize; }
+.cropHandle[data-corner^="n"]::after { top: 0; border-top-width: 3px; }
+.cropHandle[data-corner^="s"]::after { bottom: 0; border-bottom-width: 3px; }
+.cropHandle[data-corner$="w"]::after { left: 0; border-left-width: 3px; }
+.cropHandle[data-corner$="e"]::after { right: 0; border-right-width: 3px; }

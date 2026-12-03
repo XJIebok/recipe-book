@@ -284,3 +284,27 @@
     transition: none;
   }
 }
+
+.logoutButton:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.headerActions { display: flex; align-items: center; flex-shrink: 0; gap: 12px; }
+.brand { min-width: 0; overflow-wrap: anywhere; }
+.createLink { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 44px; min-height: 44px; padding: 6px 10px; border-radius: 8px; color: #8b4a2f; font: inherit; font-weight: 700; text-decoration: none; }
+.createLink:focus-visible { outline: 3px solid #8b4a2f; outline-offset: 3px; }
+@media (hover:hover) and (pointer:fine) { .createLink:hover { background: #f0e3d9; } }
+@media (max-width: 600px) { .headerActions { gap: 4px; } .createLink span, .menuButton span:last-child { display: none; } .menuButton { min-width: 44px; } .header { gap: 8px; } }
+
+/* Меню выбора ручного создания или ИИ-помощника. */
+.createWrap { position: relative; flex-shrink: 0; }
+button.createLink { border: 0; background: transparent; cursor: pointer; }
+button.createLink:disabled { opacity: .6; cursor: default; }
+.createPanel { position: absolute; z-index: 1; top: calc(100% + 6px); right: 0; width: min(260px,calc(100vw - 80px)); padding: 5px; border: 1px solid #d8cfc5; border-radius: 10px; background: #fff; box-shadow: 0 8px 24px rgb(47 42 37 / 18%); }
+.createPanel a { display: grid; gap: 3px; padding: 12px; border-radius: 6px; min-height: 44px; text-decoration: none; color: #2f2a25; overflow-wrap: anywhere; }
+.createPanel a + a { border-top: 1px solid #eee5dc; }
+.createPanel small { color: #665b52; font-size: 13px; }
+.createPanel a:focus-visible { outline: 3px solid #8b4a2f; outline-offset: -3px; }
+@media (hover:hover) and (pointer:fine) { button.createLink:not(:disabled):hover,.createPanel a:hover { background: #f0e3d9; } }
+@media (max-width:600px) { button.createLink { padding-inline: 5px; gap: 3px; } }

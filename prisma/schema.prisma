@@ -15,11 +15,37 @@ enum Cuisine {
   ITALIAN
   RUSSIAN
   HOME_STYLE
+
+  FRENCH
+  CHINESE
+  JAPANESE
+  KOREAN
+  INDIAN
+  GEORGIAN
+  ARMENIAN
+  UZBEK
+  MEXICAN
+  AMERICAN
+  GREEK
+  TURKISH
+  SPANISH
+  GERMAN
+  THAI
+  VIETNAMESE
 }
 
 enum UnitKind {
   NUMERIC
   QUALITATIVE
+}
+
+enum OutputUsageKind {
+  FRACTION
+  EXACT
+  RANGE
+  QUALITATIVE
+  REMAINING
+  UNSPECIFIED
 }
 
 model User {
@@ -31,6 +57,7 @@ model User {
   updatedAt    DateTime @updatedAt @db.Timestamptz(3)
 
   favorites FavoriteRecipe[]
+  recipes   Recipe[]
 }
 
 model Recipe {
@@ -47,6 +74,11 @@ model Recipe {
   createdAt          DateTime @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
 
+  // Автор пользовательского рецепта.
+  // NULL для системных и первоначальных рецептов.
+  authorId String? @db.Uuid
+  author   User?   @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
   ingredients RecipeIngredient[]
   steps       RecipeStep[]
   favorites   FavoriteRecipe[]
@@ -55,13 +87,21 @@ model Recipe {
   @@index([cuisine, cookingTimeMinutes])
   @@index([cookingTimeMinutes])
   @@index([title])
+  @@index([authorId])
 }
 
 model Ingredient {
-  id   String @id @db.VarChar(100)
-  name String @db.VarChar(150)
+  id       String  @id @db.VarChar(100)
+  name     String  @db.VarChar(150)
+  parentId String? @db.VarChar(100)
+
+  // Иерархическая связь ингредиентов.
+  parent   Ingredient?  @relation("IngredientHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children Ingredient[] @relation("IngredientHierarchy")
 
   measurements IngredientMeasurement[]
+
+  @@index([parentId])
 }
 
 model MeasurementUnit {
@@ -70,6 +110,7 @@ model MeasurementUnit {
   kind UnitKind
 
   measurements IngredientMeasurement[]
+  outputUsages StepOutputUsage[]
 }
 
 model IngredientMeasurement {
@@ -116,6 +157,8 @@ model RecipeStep {
 
   recipe Recipe                @relation(fields: [recipeId], references: [id], onDelete: Cascade)
   usages StepIngredientUsage[]
+  outputs StepOutput[]
+  outputUsages StepOutputUsage[]
 
   @@unique([recipeId, position])
   // Для FK из StepIngredientUsage: контроль принадлежности одному рецепту.
@@ -135,6 +178,40 @@ model StepIngredientUsage {
 
   @@unique([stepId, recipeIngredientId])
   @@index([recipeIngredientId, recipeId])
+}
+
+// Локальный именованный результат шага, без предполагаемого выхода.
+model StepOutput {
+  id       Int    @id @default(autoincrement())
+  recipeId Int
+  stepId   Int
+  name     String @db.VarChar(150)
+
+  step   RecipeStep        @relation(fields: [stepId, recipeId], references: [id, recipeId], onDelete: Cascade)
+  usages StepOutputUsage[]
+
+  @@unique([id, recipeId])
+  @@index([stepId, recipeId])
+}
+
+model StepOutputUsage {
+  id        Int             @id @default(autoincrement())
+  recipeId  Int
+  stepId    Int
+  outputId  Int
+  kind      OutputUsageKind
+  fraction  Decimal?        @db.Decimal(8, 6)
+  amount    Decimal?        @db.Decimal(12, 3)
+  maxAmount Decimal?        @db.Decimal(12, 3)
+  unitCode  String?         @db.VarChar(32)
+
+  step   RecipeStep       @relation(fields: [stepId, recipeId], references: [id, recipeId], onDelete: Cascade)
+  output StepOutput       @relation(fields: [outputId, recipeId], references: [id, recipeId], onDelete: Cascade)
+  unit   MeasurementUnit? @relation(fields: [unitCode], references: [code], onDelete: Restrict)
+
+  @@unique([stepId, outputId])
+  @@index([outputId, recipeId])
+  @@index([unitCode])
 }
 
 model FavoriteRecipe {

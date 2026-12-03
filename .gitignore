@@ -12,6 +12,9 @@
 
 # testing
 /coverage
+/test-results/
+/playwright-report/
+/playwright/.cache/
 
 # next.js
 /.next/
@@ -42,3 +45,12 @@ yarn-error.log*
 next-env.d.ts
 
 /app/generated/prisma
+
+# Загруженные фотографии пользователей
+/storage/recipe-images/
+
+# Снимки исходников для работы с ИИ
+/recipe_app_snapshot/
+/all_recipe_app_code.md
+
+image.png

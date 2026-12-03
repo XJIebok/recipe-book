@@ -1,0 +1,24 @@
+.photoField { display: grid; gap: 8px; min-width: 0; align-content: start; }
+.photoField p { margin: 0; }
+.photoLabel { font-weight: 700; }
+.photoLabel span { font-weight: 400; font-size: 13px; color: #665b52; }
+.photoButton { width: 100%; aspect-ratio: 3 / 2; position: relative; display: grid; place-items: center; padding: 0; overflow: hidden; border: 1px solid #c9b7a7; border-radius: 10px; background: #eee5dc; color: #713b27; font: inherit; cursor: pointer; }
+.photoButton:hover { border-color: #8b4a2f; background: #e8dcd0; }
+.photoPreview { display: block; width: 100%; max-width: 540px; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 8px; background: #eee5dc; }
+.photoButton .photoPreview { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; border-radius: 0; }
+.photoPlaceholder { display: grid; place-items: center; gap: 10px; padding: 12px; text-align: center; font-weight: 700; }
+.photoOverlay { position: absolute; inset: auto 0 0; padding: 9px; text-align: center; background: rgb(47 42 37 / 78%); color: #fff; font-size: 14px; }
+/* Компактная фотография: кнопки замены и удаления — соседние элементы. */
+.photoFrame { position: relative; width: 100%; max-width: 540px; min-width: 0; container-type: inline-size; }
+.photoButton:has(.photoHint) { grid-template-rows: minmax(0, 1fr) auto; align-items: center; }
+.photoButton:has(.photoHint) .photoPlaceholder { gap: 6px; padding: 5px; }
+.photoHint { display: block; padding: 5px 8px 9px; color: #665b52; font-size: 12px; line-height: 1.3; font-weight: 400; text-align: center; }
+.photoRemove { position: absolute; z-index: 1; top: 8px; right: 8px; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid rgb(255 255 255 / 75%); border-radius: 50%; background: rgb(35 29 25 / 80%); color: #fff; cursor: pointer; }
+.photoRemove:hover { background: #9d2929; }
+@container (max-width: 220px) {
+  .photoButton:has(.photoHint) .photoPlaceholder { font-size: 14px; gap: 3px; }
+  .photoButton:has(.photoHint) .photoPlaceholder svg { width: 22px; height: 22px; }
+  .photoHint { font-size: 11px; padding: 3px 5px 5px; }
+}
+
+@media (max-width: 650px) { .photoButton { max-width: 540px; } }

@@ -216,7 +216,7 @@
   margin: 4px 0;
 }
 
-@media (max-width: 620px) {
+@container recipe-view (max-width: 620px) {
   .sectionHeader {
     display: block;
   }

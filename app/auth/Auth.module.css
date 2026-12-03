@@ -81,3 +81,8 @@
   color: #8b4a2f;
   font-weight: 700;
 }
+
+.form button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}

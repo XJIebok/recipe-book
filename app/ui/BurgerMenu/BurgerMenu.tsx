@@ -11,8 +11,9 @@ import {
   useState,
 } from "react";
 
-import { useDemoAuth } from "../../providers/DemoAuthProvider";
+import { useAuth } from "../../providers/AuthProvider";
 import styles from "./BurgerMenu.module.css";
+import CreateRecipeMenu from "./CreateRecipeMenu";
 
 // Основные маршруты приложения.
 const links = [
@@ -30,7 +31,8 @@ function isActive(pathname: string, href: string): boolean {
 
 export default function BurgerMenu() {
   const pathname = usePathname();
-  const { user, logout } = useDemoAuth();
+  const { user, status, pending, logout } = useAuth();
+  const [logoutError, setLogoutError] = useState("");
 
   const [isOpen, setIsOpen] = useState(false);
   const [showHeader, setShowHeader] = useState(true);
@@ -161,9 +163,14 @@ export default function BurgerMenu() {
     };
   }, [isOpen, closeMenu]);
 
-  function handleLogout() {
-    logout();
-    closeMenu();
+  async function handleLogout() {
+    setLogoutError("");
+    try {
+      await logout();
+      closeMenu();
+    } catch (cause) {
+      setLogoutError(cause instanceof Error ? cause.message : "Не удалось выйти.");
+    }
   }
 
   return (
@@ -175,7 +182,9 @@ export default function BurgerMenu() {
         Электронная книга рецептов
       </Link>
 
-      <button
+      <div className={styles.headerActions}>
+        <CreateRecipeMenu key={`${pathname}:${status}:${isOpen}`} guest={status === "guest"} disabled={status === "loading" || pending || isOpen}/>
+        <button
         ref={triggerRef}
         className={styles.menuButton}
         type="button"
@@ -187,6 +196,7 @@ export default function BurgerMenu() {
         <span aria-hidden="true">☰</span>
         <span>Меню</span>
       </button>
+      </div>
 
       {/* Фон и панель меню. */}
       <div
@@ -244,7 +254,9 @@ export default function BurgerMenu() {
           </nav>
 
           <div className={styles.accountArea}>
-            {user ? (
+            {status === "loading" ? (
+              <p role="status" className={styles.userInfo}>Проверяем сессию…</p>
+            ) : user ? (
               <>
                 <p className={styles.userInfo}>
                   Вы вошли как
@@ -255,9 +267,11 @@ export default function BurgerMenu() {
                   className={styles.logoutButton}
                   type="button"
                   onClick={handleLogout}
+                  disabled={pending}
                 >
-                  Выйти
+                  {pending ? "Выход…" : "Выйти"}
                 </button>
+                {logoutError ? <p role="alert">{logoutError}</p> : null}
               </>
             ) : (
               <Link

@@ -1,4 +1,3 @@
-import { recipes } from "../data/recipes";
 import RecipesGallery from "./_components/RecipesGallery";
 
 export default function GalleryPage() {
@@ -13,7 +12,7 @@ export default function GalleryPage() {
         его описание и перейти к приготовлению.
       </p>
 
-      <RecipesGallery recipes={recipes} />
+      <RecipesGallery />
     </main>
   );
 }

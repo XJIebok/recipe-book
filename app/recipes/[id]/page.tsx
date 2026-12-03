@@ -1,8 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { getRecipe } from "../../data/recipes";
-import RecipeDetails from "./_components/RecipeDetails";
+import { getCurrentUser } from "../../lib/current-user";
+import { getRecipeDetails } from "../../lib/recipes";
+import RecipeView from "../../ui/RecipeView/RecipeView";
+
+// Данные загружаются при серверном рендеринге страницы.
+export const dynamic = "force-dynamic";
 
 type RecipePageProps = {
   params: Promise<{
@@ -15,7 +19,13 @@ export default async function RecipePage({
 }: RecipePageProps) {
   const { id } = await params;
 
-  const recipe = getRecipe(id);
+  // Название сегмента [id] сохранено, но его значение является slug.
+  if (id.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
+    notFound();
+  }
+
+  const user = await getCurrentUser();
+  const recipe = await getRecipeDetails(id, user?.id ?? null);
 
   if (!recipe) {
     notFound();
@@ -23,38 +33,9 @@ export default async function RecipePage({
 
   return (
     <main>
-      <p className="eyebrow">Рецепт</p>
+      <RecipeView key={recipe.id} recipe={recipe} />
 
-      <h1>{recipe.title}</h1>
-
-      <p className="lead">{recipe.summary}</p>
-
-      <section>
-        <h2>О рецепте</h2>
-
-        <dl className="recipe-info">
-          <dt>Кухня</dt>
-          <dd>{recipe.cuisine}</dd>
-
-          <dt>Базовое количество порций</dt>
-          <dd>{recipe.baseServings}</dd>
-
-          <dt>Время приготовления</dt>
-          <dd>{recipe.cookingTimeMinutes} мин.</dd>
-        </dl>
-      </section>
-
-      <RecipeDetails recipe={recipe} />
-
-      {recipe.videoUrl ? (
-        <section>
-          <h2>Видео</h2>
-          <a href={recipe.videoUrl}>
-            Открыть видео рецепта
-          </a>
-        </section>
-      ) : null}
-
+      {user && recipe.author?.id === user.id && <p><Link className="main-link" href={`/recipes/${encodeURIComponent(recipe.slug)}/edit`}>Редактировать рецепт</Link></p>}
       <Link className="main-link" href="/recipes">
         Вернуться к каталогу
       </Link>

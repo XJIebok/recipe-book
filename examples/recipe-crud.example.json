@@ -1,0 +1,20 @@
+{
+  "formatVersion": 1,
+  "title": "Тестовый картофельный суп",
+  "summary": "Учебный рецепт для проверки операций CRUD.",
+  "cuisine": "HOME_STYLE",
+  "baseServings": 2,
+  "cookingTimeMinutes": 30,
+  "image": null,
+  "imageAlt": null,
+  "videoUrl": null,
+  "ingredients": [
+    { "key": "potato-1", "ingredientId": "potato", "quantity": { "type": "range", "min": 200, "max": 300, "unit": "g" } },
+    { "key": "water-1", "ingredientId": "water", "quantity": { "type": "exact", "amount": 600, "unit": "ml" } },
+    { "key": "salt-1", "ingredientId": "salt", "quantity": { "type": "qualitative", "value": "to-taste" } }
+  ],
+  "steps": [
+    { "description": "Нарезать картофель, добавить воду.", "ingredients": [{ "ingredientKey": "potato-1" }, { "ingredientKey": "water-1", "fraction": 0.5 }] },
+    { "description": "Добавить оставшуюся воду, сварить и посолить.", "ingredients": [{ "ingredientKey": "water-1", "fraction": 0.5 }, { "ingredientKey": "salt-1" }] }
+  ]
+}

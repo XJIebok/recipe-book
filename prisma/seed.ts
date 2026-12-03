@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { hash } from "bcrypt";
 import { prisma } from "../app/lib/prisma";
-import { ingredients } from "../app/data/ingredients";
+import { seedIngredients } from "./seed-ingredients";
 import { recipes } from "../app/data/recipes";
 import { MEASUREMENT_UNITS } from "../app/lib/recipe-import/units";
 import { fromLegacyRecipe } from "../app/lib/recipe-import/normalize";
@@ -30,13 +30,7 @@ async function main() {
     });
   }
 
-  for (const ingredient of ingredients) {
-    await prisma.ingredient.upsert({
-      where: { id: ingredient.id },
-      update: { name: ingredient.name },
-      create: { id: ingredient.id, name: ingredient.name },
-    });
-  }
+  await seedIngredients();
 
   // bcrypt-хеш сохраняется при первой регистрации demo-пользователя.
   // Повторный seed не меняет его пароль и не сбрасывает пользовательскую сессию.

@@ -1,0 +1,64 @@
+.page { width: min(1000px, calc(100% - 32px)); }
+.page h1 { font-size: clamp(28px, 4vw, 42px); }
+.editor, .content { display: grid; gap: 16px; min-width: 0; }
+.content { border: 0; padding: 0; margin: 0; }
+.panel { min-width: 0; margin: 0; padding: 20px; border: 1px solid #d8cfc5; border-radius: 12px; background: #fffcf8; scroll-margin-top: 92px; }
+.panel h2 { margin: 0 0 14px; font-size: 22px; }
+.actions, .navigation, .mode { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.mode { border: 0; padding: 0; margin: 0 0 16px; }
+.mode legend { font-weight: 700; margin-bottom: 8px; }
+.mode label { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; }
+.primary, .navButton { border: 1px solid #8b4a2f; border-radius: 8px; padding: 8px 14px; min-height: 44px; font: inherit; font-weight: 700; cursor: pointer; }
+.primary, .navButton[aria-current] { background: #8b4a2f; color: white; }
+.navButton { background: #fff; color: #713b27; }
+.navButton[aria-current] { background: #8b4a2f; color: white; }
+.editor button:disabled, .panel button:disabled { opacity: .55; cursor: not-allowed; }
+.editor button:focus-visible, .panel button:focus-visible, .fields input:focus-visible, .fields textarea:focus-visible, .fields select:focus-visible, .mode input:focus-visible { outline: 3px solid #8b4a2f; outline-offset: 3px; }
+.fields { display: grid; gap: 8px; min-width: 0; }
+.fields label { font-weight: 700; margin-top: 8px; }
+.fields input, .fields select, .fields textarea { width: 100%; min-width: 0; min-height: 44px; padding: 9px 12px; border: 1px solid #b9aea3; border-radius: 8px; background: #fff; color: #2f2a25; font: inherit; }
+.fields textarea { resize: vertical; }
+.twoColumns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.meta { color: #665b52; font-size: 14px; overflow-wrap: anywhere; }
+.error { color: #9d2929; overflow-wrap: anywhere; }
+.drafts { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 10px; }
+.drafts li { border: 1px solid #d8cfc5; background: #fff; border-radius: 8px; padding: 14px; overflow-wrap: anywhere; }
+.drafts h3, .drafts p { margin: 0 0 8px; }
+.preview { overflow-wrap: anywhere; }
+.preview p { white-space: pre-wrap; }
+.previewInfo { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 8px 16px; }
+.previewInfo dt { font-weight: 700; }
+.previewInfo dd { margin: 0; }
+.visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 480px) {
+  .page { width: calc(100% - 24px); }
+  .panel { padding: 12px; }
+  .twoColumns { grid-template-columns: minmax(0,1fr); }
+  .navigation > button { flex: 1 1 42%; }
+  .previewInfo { grid-template-columns: 1fr; gap: 4px; }
+}
+.ingredientEditor { display: grid; gap: 12px; min-width: 0; }
+.ingredientEditor > p { margin: 0; }
+.ingredientRows, .previewIngredients { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; min-width: 0; }
+.ingredientRow { padding: 14px; border: 1px solid #d8cfc5; border-radius: 10px; background: #fff; display: grid; gap: 10px; min-width: 0; }
+.ingredientIssues { margin: 0; padding-inline-start: 20px; color: #9d2929; font-size: 14px; overflow-wrap: anywhere; }
+.previewIngredients li { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid #e4dcd3; padding: 6px 0; }
+.previewIngredients strong { overflow-wrap: anywhere; }
+.previewSteps { padding-inline-start: 24px; display: grid; gap: 12px; }
+.previewSteps > li > p { margin: 0 0 6px; }
+/* Фото и текст рядом на широком экране, друг под другом на телефоне. */
+.photoTextLayout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px; align-items: start; }
+@media (max-width: 650px) { .photoTextLayout { grid-template-columns: minmax(0, 1fr); gap: 12px; } }
+
+/* Общие элементы карточек: второстепенные действия не конкурируют с содержимым. */
+.cardHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.cardHeader h3 { margin: 0; font-size: 19px; overflow-wrap: anywhere; min-width: 0; }
+.cardTools, .moveTools { display: flex; align-items: center; flex-shrink: 0; }
+.cardTools { gap: 14px; margin-inline-start: auto; }
+.moveTools { gap: 2px; }
+.iconButton { display: inline-grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #665b52; font: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
+.removeIcon { font-size: 26px; }
+@media (hover: hover) and (pointer: fine) { .iconButton:hover:not(:disabled) { background: #f0e3d9; color: #713b27; } .removeIcon:hover:not(:disabled) { background: #fae4df; color: #9d2929; } }
+@media (max-width: 480px) { .ingredientRow { padding: 10px; } }
+
+.issueFocus { outline: 3px solid #c98b62 !important; outline-offset: 4px; scroll-margin-top: 100px; }
