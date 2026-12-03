@@ -17,7 +17,7 @@ export default function RecipeCard({recipe,onOpen,showFavorite=false,actions,foo
       {showFavorite && recipe.isFavorite && <span className={styles.favorite}>★ В избранном</span>}
     </span>
   </>;
-  return <article className={styles.card}>
+  return <article className={styles.card} data-recipe-id={recipe.id}>
     {onOpen ? <button type="button" className={styles.open} aria-haspopup="dialog" onClick={onOpen}>{content}</button> : <Link className={styles.open} href={`/recipes/${encodeURIComponent(recipe.slug)}`}>{content}</Link>}
     {actions && <div className={styles.actions}>{actions}</div>}
     {footer && <div className={styles.footer}>{footer}</div>}

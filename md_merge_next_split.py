@@ -64,7 +64,9 @@ ROOT_FILES = (
     "prisma.config.js",
     "components.json",
     "playwright.config.ts",
+    "playwright.config.mts",
     "vitest.config.ts",
+    "vitest.config.mts",
     ".gitignore",
     "README.md",
     "md_merge_next_updated.py",
@@ -77,6 +79,7 @@ ROOT_FILES = (
 LANGUAGES = {
     ".tsx": "tsx",
     ".ts": "typescript",
+    ".mts": "typescript",
     ".jsx": "jsx",
     ".js": "javascript",
     ".mjs": "javascript",
